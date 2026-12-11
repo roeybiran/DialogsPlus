@@ -1,10 +1,12 @@
 import AppKit
+import ComposableArchitecture
 
 final class StatusItemController: NSObject, NSMenuDelegate {
-  private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-  private let menu = NSMenu()
 
-  override init() {
+  // MARK: Lifecycle
+
+  init(store: StoreOf<AppFeature>) {
+    self.store = store
     super.init()
     statusItem.button?.image = NSImage(
       systemSymbolName: "folder.badge.gearshape",
@@ -14,12 +16,28 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     statusItem.menu = menu
   }
 
-  // Rebuilt on every open so the permission state is always current.
+  // MARK: Internal
+
+  /// Rebuilt on every open so the permission and listener state are always current.
   func menuNeedsUpdate(_ menu: NSMenu) {
     menu.removeAllItems()
 
-    if AccessibilityPermission.isGranted {
-      menu.addItem(withTitle: "Accessibility Access Granted", action: nil, keyEquivalent: "")
+    if store.isAccessibilityGranted {
+      let shortcutTitle =
+        store.isHotkeyActive
+          ? "⇧⌘G Active in Open/Save Dialogs"
+          : "Accessibility Granted (Shortcut Inactive)"
+      menu.addItem(withTitle: shortcutTitle, action: nil, keyEquivalent: "")
+
+      #if DEBUG
+      if let dialog = store.activeDialog {
+        menu.addItem(
+          withTitle: "Detected: \(dialog.appName) (\(dialog.kind.rawValue))",
+          action: nil,
+          keyEquivalent: "",
+        )
+      }
+      #endif
     } else {
       let item = menu.addItem(
         withTitle: "Grant Accessibility Access…",
@@ -35,10 +53,15 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     menu.addItem(withTitle: "Quit DialogsPlus", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
   }
 
+  // MARK: Private
+
+  private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+  private let menu = NSMenu()
+  private let store: StoreOf<AppFeature>
+
   @objc
   private func grantAccessibility() {
-    AccessibilityPermission.request()
-    AccessibilityPermission.openSystemSettings()
+    store.send(.grantAccessibilityButtonTapped)
   }
 
   @objc

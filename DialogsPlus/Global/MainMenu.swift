@@ -3,6 +3,9 @@ import AppKit
 /// The app runs as an agent (LSUIElement), so this menu only shows while a window
 /// of ours is key (e.g. Settings). It still provides the standard key equivalents.
 enum MainMenu {
+
+  // MARK: Internal
+
   static func make() -> NSMenu {
     let mainMenu = NSMenu()
     mainMenu.addItem(submenuItem(appMenu()))
@@ -10,6 +13,8 @@ enum MainMenu {
     mainMenu.addItem(submenuItem(windowMenu()))
     return mainMenu
   }
+
+  // MARK: Private
 
   private static func submenuItem(_ menu: NSMenu) -> NSMenuItem {
     let item = NSMenuItem()
