@@ -14,7 +14,7 @@ final class FolderPaletteController: NSObject, NSWindowDelegate {
   init(onResignKey: @escaping () -> Void) {
     self.onResignKey = onResignKey
     panel = PalettePanel(
-      contentRect: NSRect(x: 0, y: 0, width: 560, height: 380),
+      contentRect: NSRect(x: 0, y: 0, width: FolderPaletteView.width, height: 160),
       styleMask: [.borderless],
       backing: .buffered,
       defer: false,
@@ -36,7 +36,10 @@ final class FolderPaletteController: NSObject, NSWindowDelegate {
     Self.logger
       .info("Showing palette for \(store.dialog.appName, privacy: .public) (\(store.dialog.kind.rawValue, privacy: .public))")
     paletteStore = store
-    panel.contentView = NSHostingView(rootView: FolderPaletteView(store: store))
+    let rootView = FolderPaletteView(store: store) { [weak self] newHeight in
+      self?.updatePanelHeight(newHeight)
+    }
+    panel.contentView = NSHostingView(rootView: rootView)
     positionPanel(relativeTo: store.dialog.frame)
     installKeyMonitor()
 
@@ -93,6 +96,29 @@ final class FolderPaletteController: NSObject, NSWindowDelegate {
     }
 
     panel.setFrameOrigin(NSPoint(x: round(originX), y: round(originY)))
+  }
+
+  private func updatePanelHeight(_ newHeight: CGFloat) {
+    let roundedHeight = ceil(newHeight)
+    let currentFrame = panel.frame
+    guard abs(currentFrame.height - roundedHeight) >= 1 else { return }
+
+    // Keep the top edge pinned so the search bar never jumps vertically as results change.
+    var newFrame = NSRect(
+      x: currentFrame.origin.x,
+      y: currentFrame.maxY - roundedHeight,
+      width: FolderPaletteView.width,
+      height: roundedHeight,
+    )
+
+    if let visible = panel.screen?.visibleFrame {
+      let padding: CGFloat = 16
+      if newFrame.minY < visible.minY + padding {
+        newFrame.origin.y = visible.minY + padding
+      }
+    }
+
+    panel.setFrame(newFrame, display: true)
   }
 
   private func installKeyMonitor() {

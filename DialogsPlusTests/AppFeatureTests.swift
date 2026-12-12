@@ -100,11 +100,53 @@ struct AppFeatureTests {
       $0.isSearching = false
     }
 
+    await store.send(.moveSelection(-1))
     await store.send(.moveSelection(1)) {
       $0.selectedIndex = 1
     }
-    await store.send(.moveSelection(1)) {
-      $0.selectedIndex = 0
+    await store.send(.moveSelection(1))
+  }
+
+  @Test
+  func `folder palette shows finder recents when empty and merges with search results when querying`() async {
+    let dialog = ActiveDialog(pid: 7, appName: "TextEdit", kind: .open, frame: nil)
+    let clock = TestClock()
+    let finderRecent = FolderSearchResult(path: "/Users/roey/Desktop", name: "Desktop", lastUsedDate: nil)
+    let spotlightDuplicate = FolderSearchResult(path: "/Users/roey/Desktop", name: "Desktop", lastUsedDate: Date())
+    let spotlightOther = FolderSearchResult(path: "/Users/roey/Documents", name: "Documents", lastUsedDate: Date())
+
+    let store = TestStore(initialState: FolderPalette.State(dialog: dialog)) {
+      FolderPalette()
+    } withDependencies: {
+      $0.continuousClock = clock
+      $0.finderRecentFoldersClient.recentFolders = { [finderRecent] }
+      $0.folderSearchClient.search = { _ in
+        AsyncStream { continuation in
+          continuation.yield(
+            FolderSearchUpdate(results: [spotlightOther, spotlightDuplicate], isFinished: true)
+          )
+          continuation.finish()
+        }
+      }
+    }
+
+    await store.send(.onAppear) {
+      $0.finderRecentFolders = [finderRecent]
+      $0.results = [finderRecent]
+    }
+    #expect(store.state.sectionHeaderTitle == "Recent Folders")
+
+    await store.send(.queryChanged("d")) {
+      $0.query = "d"
+      $0.isSearching = true
+      $0.results = [finderRecent]
+    }
+    #expect(store.state.sectionHeaderTitle == "Search Results")
+
+    await clock.advance(by: .milliseconds(90))
+    await store.receive(\.searchResultsUpdated) {
+      $0.isSearching = false
+      $0.results = [finderRecent, spotlightOther]
     }
   }
 }

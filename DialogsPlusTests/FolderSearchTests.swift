@@ -73,4 +73,40 @@ struct FolderSearchTests {
     let results = DirectPathResolver.resolve(query: "~/Alp", homeDirectory: tempHome.path)
     #expect(results.map(\.name) == ["Alpha", "Alpine"])
   }
+
+  @Test
+  func `finder recent folders parser prioritizes bookmarks, filters non-dirs, and deduplicates`() {
+    let bookmarkA = Data("a".utf8)
+    let bookmarkB = Data("b".utf8)
+    let validDirs: Set = [
+      "/Users/roey/Desktop",
+      "/Users/roey/Developer",
+      "/Users/roey/Downloads",
+    ]
+
+    let parsed = FinderRecentFoldersParser.parse(
+      bookmarks: [
+        (name: "Desktop", data: bookmarkA),
+        (name: "Developer", data: bookmarkB),
+      ],
+      historyPaths: [
+        "~/Developer",
+        "/Users/roey/Downloads/image.png",
+        "~/Downloads",
+      ],
+      resolveBookmark: { data in
+        if data == bookmarkA { return "/Users/roey/Desktop" }
+        if data == bookmarkB { return "/Users/roey/Developer" }
+        return nil
+      },
+      isDirectory: { validDirs.contains($0) },
+      homeDirectory: "/Users/roey",
+    )
+
+    #expect(parsed.map(\.path) == [
+      "/Users/roey/Desktop",
+      "/Users/roey/Developer",
+      "/Users/roey/Downloads",
+    ])
+  }
 }

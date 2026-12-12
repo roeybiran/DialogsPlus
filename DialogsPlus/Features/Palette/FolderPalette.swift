@@ -9,10 +9,19 @@ struct FolderPalette {
   @ObservableState
   struct State: Equatable {
     let dialog: ActiveDialog
+    var finderRecentFolders = [FolderSearchResult]()
     var isSearching = false
     var query = ""
     var results: IdentifiedArrayOf<FolderSearchResult> = []
     var selectedIndex = 0
+
+    var isSearchActive: Bool {
+      !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var sectionHeaderTitle: String {
+      isSearchActive ? "Search Results" : "Recent Folders"
+    }
 
     var selectedResult: FolderSearchResult? {
       guard results.indices.contains(selectedIndex) else { return results.first }
@@ -60,11 +69,11 @@ struct FolderPalette {
           state.selectedIndex = 0
           return .none
         }
-        let count = state.results.count
-        state.selectedIndex = (state.selectedIndex + delta + count) % count
+        state.selectedIndex = min(max(state.selectedIndex + delta, 0), state.results.count - 1)
         return .none
 
       case .onAppear:
+        state.finderRecentFolders = finderRecentFoldersClient.recentFolders()
         return runSearch(query: state.query, state: &state)
 
       case .queryChanged(let query):
@@ -86,7 +95,12 @@ struct FolderPalette {
         )
 
       case .searchResultsUpdated(let update):
-        state.results = IdentifiedArray(uniqueElements: update.results)
+        let merged = mergeWithFinderRecents(
+          spotlightResults: update.results,
+          query: state.query,
+          finderRecents: state.finderRecentFolders,
+        )
+        state.results = IdentifiedArray(uniqueElements: merged)
         if state.selectedIndex >= state.results.count {
           state.selectedIndex = 0
         }
@@ -105,15 +119,30 @@ struct FolderPalette {
   }
 
   @Dependency(\.continuousClock) private var clock
+  @Dependency(\.finderRecentFoldersClient) private var finderRecentFoldersClient
   @Dependency(\.folderSearchClient) private var folderSearchClient
 
   private func runSearch(query: String, state: inout State) -> Effect<Action> {
     let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-    let shouldDebounce = !trimmed.isEmpty && !DirectPathResolver.isDirectPathQuery(trimmed)
-    state.isSearching = !DirectPathResolver.isDirectPathQuery(trimmed)
+
+    if trimmed.isEmpty {
+      state.isSearching = false
+      state.results = IdentifiedArray(uniqueElements: state.finderRecentFolders)
+      return .cancel(id: CancelID.search)
+    }
+
+    let isDirectPath = DirectPathResolver.isDirectPathQuery(trimmed)
+    state.isSearching = !isDirectPath
+
+    if !isDirectPath {
+      let matchingRecents = matchingFinderRecents(for: trimmed, in: state.finderRecentFolders)
+      if !matchingRecents.isEmpty {
+        state.results = IdentifiedArray(uniqueElements: matchingRecents)
+      }
+    }
 
     return .run { [clock, folderSearchClient] send in
-      if shouldDebounce {
+      if !isDirectPath {
         try await clock.sleep(for: .milliseconds(90))
       }
       for await update in await folderSearchClient.search(query) {
@@ -121,5 +150,41 @@ struct FolderPalette {
       }
     }
     .cancellable(id: CancelID.search, cancelInFlight: true)
+  }
+
+  private func matchingFinderRecents(
+    for trimmedQuery: String,
+    in finderRecents: [FolderSearchResult],
+  ) -> [FolderSearchResult] {
+    guard !trimmedQuery.isEmpty else {
+      return finderRecents
+    }
+    return finderRecents.filter {
+      $0.name.localizedCaseInsensitiveContains(trimmedQuery)
+    }
+  }
+
+  private func mergeWithFinderRecents(
+    spotlightResults: [FolderSearchResult],
+    query: String,
+    finderRecents: [FolderSearchResult],
+  ) -> [FolderSearchResult] {
+    let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    if DirectPathResolver.isDirectPathQuery(trimmed) {
+      return spotlightResults
+    }
+
+    let leadingRecents = matchingFinderRecents(for: trimmed, in: finderRecents)
+    var seen = Set(leadingRecents.map { ($0.path as NSString).standardizingPath })
+    var merged = leadingRecents
+
+    for result in spotlightResults {
+      let key = (result.path as NSString).standardizingPath
+      if seen.insert(key).inserted {
+        merged.append(result)
+      }
+    }
+
+    return merged
   }
 }
