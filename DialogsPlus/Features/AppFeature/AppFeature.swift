@@ -1,5 +1,6 @@
 import ComposableArchitecture
 import Foundation
+import RBKit
 
 @Reducer
 struct AppFeature {
@@ -9,6 +10,7 @@ struct AppFeature {
   @ObservableState
   struct State: Equatable {
     var activeDialog: ActiveDialog?
+    var floatingButtonDialogFrame: CGRect?
     var isAccessibilityGranted = false
     var isHotkeyActive = false
     var palette: FolderPalette.State?
@@ -18,6 +20,8 @@ struct AppFeature {
     case activeDialogChanged(ActiveDialog?)
     case didFinishLaunching
     case didTerminate
+    case floatingButtonPositionCoalesced(CGRect?)
+    case floatingButtonTapped
     case grantAccessibilityButtonTapped
     case hotkeyTriggered
     case palette(FolderPalette.Action)
@@ -25,23 +29,42 @@ struct AppFeature {
     case permissionGranted
   }
 
+  static let buttonPositionCoalesceInterval = Duration.seconds(1.5)
+
   var body: some Reducer<State, Action> {
     Reduce { state, action in
       switch action {
       case .activeDialogChanged(let dialog):
+        let previousDialog = state.activeDialog
         state.activeDialog = dialog
         let shouldArm = state.activeDialog != nil || state.palette != nil
-        return .run { [hotkeyClient] _ in
+        let armEffect = Effect<Action>.run { [hotkeyClient] _ in
           hotkeyClient.setArmed(shouldArm)
         }
 
+        let buttonEffect = syncFloatingButton(
+          state: &state,
+          previousDialog: previousDialog,
+          newDialog: dialog,
+        )
+        return .merge(armEffect, buttonEffect)
+
       case .didFinishLaunching:
         state.isAccessibilityGranted = accessibilityPermissionClient.isGranted()
+        let inputSourceEffect = Effect<Action>.run { [inputSourceServiceClient] _ in
+          for await _ in await inputSourceServiceClient.start() { }
+        }
+        .cancellable(id: CancelID.inputSourceService, cancelInFlight: true)
+
         if state.isAccessibilityGranted {
-          return startServices(state: &state)
+          return .merge(
+            inputSourceEffect,
+            startServices(state: &state),
+          )
         }
 
         return .merge(
+          inputSourceEffect,
           .run { [accessibilityPermissionClient] _ in
             accessibilityPermissionClient.request()
           },
@@ -57,13 +80,24 @@ struct AppFeature {
         )
 
       case .didTerminate:
+        state.floatingButtonDialogFrame = nil
         state.isHotkeyActive = false
         state.palette = nil
         return .merge(
+          .cancel(id: CancelID.buttonPositionCoalesce),
+          .cancel(id: CancelID.inputSourceService),
           .cancel(id: CancelID.permissionPoll),
           .cancel(id: CancelID.dialogDetection),
           .cancel(id: CancelID.hotkey),
         )
+
+      case .floatingButtonPositionCoalesced(let frame):
+        guard state.activeDialog != nil else { return .none }
+        state.floatingButtonDialogFrame = frame
+        return .none
+
+      case .floatingButtonTapped:
+        return togglePalette(state: &state)
 
       case .grantAccessibilityButtonTapped:
         return .run { [accessibilityPermissionClient] _ in
@@ -72,30 +106,15 @@ struct AppFeature {
         }
 
       case .hotkeyTriggered:
-        if let openDialog = state.palette?.dialog {
-          state.palette = nil
-          let shouldArm = state.activeDialog != nil
-          return .run { [dialogNavigationClient, hotkeyClient] _ in
-            hotkeyClient.setArmed(shouldArm)
-            await dialogNavigationClient.reactivateApp(openDialog.pid)
-          }
-        }
-
-        guard let dialog = state.activeDialog ?? dialogDetectionClient.refresh() else {
-          return .none
-        }
-        state.activeDialog = dialog
-        state.palette = FolderPalette.State(dialog: dialog)
-        return .run { [hotkeyClient] _ in
-          hotkeyClient.setArmed(true)
-        }
+        return togglePalette(state: &state)
 
       case .palette(.delegate(.dismissed(let reactivateTarget))):
         let pid = state.palette?.dialog.pid
         state.palette = nil
         let shouldArm = state.activeDialog != nil
-        return .run { [dialogNavigationClient, hotkeyClient] _ in
+        return .run { [dialogNavigationClient, hotkeyClient, inputSourceServiceClient] _ in
           hotkeyClient.setArmed(shouldArm)
+          await inputSourceServiceClient.restorePreviousSource()
           if reactivateTarget, let pid {
             await dialogNavigationClient.reactivateApp(pid)
           }
@@ -104,8 +123,9 @@ struct AppFeature {
       case .palette(.delegate(.selectedFolder(let dialog, let path))):
         state.palette = nil
         let shouldArm = state.activeDialog != nil
-        return .run { [dialogNavigationClient, hotkeyClient] _ in
+        return .run { [dialogNavigationClient, hotkeyClient, inputSourceServiceClient] _ in
           hotkeyClient.setArmed(shouldArm)
+          await inputSourceServiceClient.restorePreviousSource()
           await dialogNavigationClient.navigate(dialog, path)
         }
 
@@ -116,8 +136,9 @@ struct AppFeature {
         guard state.palette != nil else { return .none }
         state.palette = nil
         let shouldArm = state.activeDialog != nil
-        return .run { [hotkeyClient] _ in
+        return .run { [hotkeyClient, inputSourceServiceClient] _ in
           hotkeyClient.setArmed(shouldArm)
+          await inputSourceServiceClient.restorePreviousSource()
         }
 
       case .permissionGranted:
@@ -137,8 +158,10 @@ struct AppFeature {
   // MARK: Private
 
   private nonisolated enum CancelID: Hashable {
+    case buttonPositionCoalesce
     case dialogDetection
     case hotkey
+    case inputSourceService
     case permissionPoll
   }
 
@@ -147,6 +170,60 @@ struct AppFeature {
   @Dependency(\.dialogDetectionClient) private var dialogDetectionClient
   @Dependency(\.dialogNavigationClient) private var dialogNavigationClient
   @Dependency(\.hotkeyClient) private var hotkeyClient
+  @Dependency(\.inputSourceServiceClient) private var inputSourceServiceClient
+
+  private func togglePalette(state: inout State) -> Effect<Action> {
+    if let openDialog = state.palette?.dialog {
+      state.palette = nil
+      let shouldArm = state.activeDialog != nil
+      return .run { [dialogNavigationClient, hotkeyClient, inputSourceServiceClient] _ in
+        hotkeyClient.setArmed(shouldArm)
+        await inputSourceServiceClient.restorePreviousSource()
+        await dialogNavigationClient.reactivateApp(openDialog.pid)
+      }
+    }
+
+    guard let dialog = state.activeDialog ?? dialogDetectionClient.refresh() else {
+      return .none
+    }
+    state.activeDialog = dialog
+    if state.floatingButtonDialogFrame == nil {
+      state.floatingButtonDialogFrame = dialog.frame
+    }
+    state.palette = FolderPalette.State(dialog: dialog)
+    return .run { [hotkeyClient, inputSourceServiceClient] _ in
+      hotkeyClient.setArmed(true)
+      await inputSourceServiceClient.activatePreferredSource()
+    }
+  }
+
+  private func syncFloatingButton(
+    state: inout State,
+    previousDialog: ActiveDialog?,
+    newDialog: ActiveDialog?,
+  ) -> Effect<Action> {
+    guard let newDialog else {
+      state.floatingButtonDialogFrame = nil
+      return .cancel(id: CancelID.buttonPositionCoalesce)
+    }
+
+    let isNewDialog = previousDialog?.pid != newDialog.pid || state.floatingButtonDialogFrame == nil
+    if isNewDialog {
+      state.floatingButtonDialogFrame = newDialog.frame
+      return .cancel(id: CancelID.buttonPositionCoalesce)
+    }
+
+    guard newDialog.frame != state.floatingButtonDialogFrame else {
+      return .cancel(id: CancelID.buttonPositionCoalesce)
+    }
+
+    let targetFrame = newDialog.frame
+    return .run { [clock] send in
+      try await clock.sleep(for: Self.buttonPositionCoalesceInterval)
+      await send(.floatingButtonPositionCoalesced(targetFrame))
+    }
+    .cancellable(id: CancelID.buttonPositionCoalesce, cancelInFlight: true)
+  }
 
   private func startServices(state: inout State) -> Effect<Action> {
     state.isHotkeyActive = true

@@ -1,20 +1,44 @@
 import AppKit
 import ComposableArchitecture
+import Foundation
+import PermissionsKit
+import RBMenuBarApp
+import SwiftUI
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: RBMenuBarAppDelegate<EmptyView, EmptyView> {
 
   // MARK: Internal
 
-  func applicationDidFinishLaunching(_: Notification) {
-    NSApp.mainMenu = MainMenu.make()
+  override func makeRBMenuBarAppConfig() -> RBMenuBarAppConfig<EmptyView, EmptyView> {
+    let websiteURL = URL(string: "https://github.com/roeybiran/DialogsPlus")!
+    return RBMenuBarAppConfig(
+      statusItemImage: .systemSymbol("folder.badge.gearshape", accessibilityDescription: "DialogsPlus"),
+      permissions: [
+        .accessibility(reason: "Detect and navigate Open and Save dialogs in other apps.")
+      ],
+      websiteURL: websiteURL,
+      helpURL: websiteURL,
+      onboarding: .init(),
+      showsPreferredScreenSetting: false,
+      showsInputSourceSetting: true,
+    )
+  }
 
-    statusItemController = StatusItemController(store: store)
+  override func applicationDidFinishLaunching(_ notification: Notification) {
+    super.applicationDidFinishLaunching(notification)
+
+    floatingButtonController = FloatingButtonController { [weak self] in
+      self?.store.send(.floatingButtonTapped)
+    }
     paletteController = FolderPaletteController { [weak self] in
       self?.store.send(.paletteResignedKey)
     }
 
     observationToken = observe { [weak self] in
       guard let self else { return }
+
+      floatingButtonController?.update(dialogAXFrame: store.floatingButtonDialogFrame)
+
       if let paletteStore = store.scope(state: \.palette, action: \.palette) {
         if !isPalettePresented {
           isPalettePresented = true
@@ -32,6 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   func applicationWillTerminate(_: Notification) {
     observationToken?.cancel()
     observationToken = nil
+    floatingButtonController?.hide()
     paletteController?.hide()
     store.send(.didTerminate)
   }
@@ -42,9 +67,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     AppFeature()
   }
 
-  private var statusItemController: StatusItemController?
+  private var floatingButtonController: FloatingButtonController?
   private var paletteController: FolderPaletteController?
   private var observationToken: ObserveToken?
   private var isPalettePresented = false
-
 }

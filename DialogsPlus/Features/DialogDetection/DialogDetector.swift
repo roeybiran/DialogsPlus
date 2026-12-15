@@ -63,8 +63,17 @@ private final class LiveDialogDetector {
         handleActivatedApp(nsWorkspaceClient.frontmostApplication())
 
         for await event in appWatcherClient.events() {
-          if case .activated(let app) = event {
+          switch event {
+          case .activated(let app):
             handleActivatedApp(app)
+
+          case .hidden(let app), .terminated(let app):
+            if observedApp?.processIdentifier == app.processIdentifier {
+              handleActivatedApp(nil)
+            }
+
+          default:
+            break
           }
         }
       }
@@ -102,10 +111,15 @@ private final class LiveDialogDetector {
     .windowCreated,
     .sheetCreated,
     .uiElementDestroyed,
+    .moved,
+    .resized,
+    .windowMiniaturized,
+    .windowDeminiaturized,
   ]
 
-  private let axObserverManager = AXObserverManager(
-    client: AXClientLive(),
+  private let axClient = AXClientLive()
+  private lazy var axObserverManager = AXObserverManager(
+    client: axClient,
     runLoopClient: CFRunLoopClientLive.Main(),
   )
 
@@ -146,8 +160,10 @@ private final class LiveDialogDetector {
     axTask = Task { [weak self] in
       guard let self else { return }
       do {
-        try await axObserverManager.createObserver(process: pid)
-        let appElement = AXUIElementCreateApplication(pid)
+        try await withRetryingOnAXTimeout(retryingEvery: .milliseconds(250), until: .seconds(5)) {
+          try await self.axObserverManager.createObserver(process: pid)
+        }
+        let appElement = axClient.application(pid: pid)
         for notification in Self.observedNotifications {
           try? await axObserverManager.add(notification: notification, to: pid, element: appElement)
         }
@@ -156,6 +172,8 @@ private final class LiveDialogDetector {
             self?.refresh()
           }
         }
+      } catch is CancellationError {
+        return
       } catch {
         Self.logger.debug("AXObserver failed for \(appName, privacy: .public): \(error.localizedDescription, privacy: .public)")
       }
@@ -163,7 +181,7 @@ private final class LiveDialogDetector {
   }
 
   private func detectDialog(in app: NSRunningApplication) -> ActiveDialog? {
-    let appElement = AXUIElementCreateApplication(app.processIdentifier)
+    let appElement = axClient.application(pid: app.processIdentifier)
     let appName = app.localizedName ?? "Unknown"
 
     var candidates = [AXUIElement]()

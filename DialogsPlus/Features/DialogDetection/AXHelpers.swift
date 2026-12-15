@@ -1,21 +1,30 @@
 import AppKit
-import ApplicationServices
+@preconcurrency import ApplicationServices
+import RBKit
 
 enum AXHelpers {
-  static func stringAttribute(_ element: AXUIElement, _ attribute: String) -> String? {
+  static func stringAttribute(
+    _ element: AXUIElement,
+    _ attribute: String,
+    client: AXClientLive = AXClientLive(),
+  ) -> String? {
     var value: CFTypeRef?
-    guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else {
+    guard client.attributeValue(element: element, attribute: attribute as CFString, value: &value) == .success else {
       return nil
     }
     return value as? String
   }
 
-  static func elementAttribute(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
+  static func elementAttribute(
+    _ element: AXUIElement,
+    _ attribute: String,
+    client: AXClientLive = AXClientLive(),
+  ) -> AXUIElement? {
     var value: CFTypeRef?
     guard
-      AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success,
+      client.attributeValue(element: element, attribute: attribute as CFString, value: &value) == .success,
       let value,
-      CFGetTypeID(value) == AXUIElementGetTypeID()
+      CFGetTypeID(value) == client.getTypeID()
     else {
       return nil
     }
@@ -23,10 +32,14 @@ enum AXHelpers {
     return (value as! AXUIElement)
   }
 
-  static func elementArrayAttribute(_ element: AXUIElement, _ attribute: String) -> [AXUIElement] {
+  static func elementArrayAttribute(
+    _ element: AXUIElement,
+    _ attribute: String,
+    client: AXClientLive = AXClientLive(),
+  ) -> [AXUIElement] {
     var value: CFTypeRef?
     guard
-      AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success,
+      client.attributeValue(element: element, attribute: attribute as CFString, value: &value) == .success,
       let array = value as? [AXUIElement]
     else {
       return []
@@ -34,16 +47,19 @@ enum AXHelpers {
     return array
   }
 
-  static func frameAttribute(_ element: AXUIElement) -> CGRect? {
+  static func frameAttribute(
+    _ element: AXUIElement,
+    client: AXClientLive = AXClientLive(),
+  ) -> CGRect? {
     var posRef: CFTypeRef?
     var sizeRef: CFTypeRef?
     guard
-      AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &posRef) == .success,
-      AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &sizeRef) == .success,
+      client.attributeValue(element: element, attribute: kAXPositionAttribute as CFString, value: &posRef) == .success,
+      client.attributeValue(element: element, attribute: kAXSizeAttribute as CFString, value: &sizeRef) == .success,
       let posRef,
       let sizeRef,
-      CFGetTypeID(posRef) == AXValueGetTypeID(),
-      CFGetTypeID(sizeRef) == AXValueGetTypeID()
+      CFGetTypeID(posRef) == client.getAXValueTypeID(),
+      CFGetTypeID(sizeRef) == client.getAXValueTypeID()
     else {
       return nil
     }
@@ -54,15 +70,20 @@ enum AXHelpers {
     let posValue = posRef as! AXValue
     // swiftlint:disable:next force_cast
     let sizeValue = sizeRef as! AXValue
-    guard AXValueGetValue(posValue, .cgPoint, &origin), AXValueGetValue(sizeValue, .cgSize, &size) else {
+    guard client.getAXValueValue(posValue, .cgPoint, &origin), client.getAXValueValue(sizeValue, .cgSize, &size) else {
       return nil
     }
     return CGRect(origin: origin, size: size)
   }
 
   @discardableResult
-  static func setStringAttribute(_ element: AXUIElement, _ attribute: String, value: String) -> Bool {
-    AXUIElementSetAttributeValue(element, attribute as CFString, value as CFTypeRef) == .success
+  static func setStringAttribute(
+    _ element: AXUIElement,
+    _ attribute: String,
+    value: String,
+    client: AXClientLive = AXClientLive(),
+  ) -> Bool {
+    client.setAttributeValue(element: element, attribute: attribute as CFString, value: value as CFTypeRef) == .success
   }
 
   /// Converts a top-left-origin Accessibility rect into AppKit's bottom-left-origin screen coordinates.

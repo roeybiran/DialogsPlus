@@ -1,5 +1,7 @@
 import ComposableArchitecture
+import CoreGraphics
 import Foundation
+import RBKit
 import Testing
 @testable import DialogsPlus
 
@@ -10,6 +12,7 @@ struct AppFeatureTests {
     let dialog = ActiveDialog(pid: 42, appName: "TextEdit", kind: .open, frame: nil)
     let armedStates = LockIsolated<[Bool]>([])
     let reactivatedPIDs = LockIsolated<[pid_t]>([])
+    let inputSourceEvents = LockIsolated<[String]>([])
 
     let store = TestStore(initialState: AppFeature.State()) {
       AppFeature()
@@ -19,6 +22,12 @@ struct AppFeatureTests {
       }
       $0.dialogNavigationClient.reactivateApp = { pid in
         reactivatedPIDs.withValue { $0.append(pid) }
+      }
+      $0.inputSourceServiceClient.activatePreferredSource = {
+        inputSourceEvents.withValue { $0.append("activate") }
+      }
+      $0.inputSourceServiceClient.restorePreviousSource = {
+        inputSourceEvents.withValue { $0.append("restore") }
       }
     }
 
@@ -35,6 +44,7 @@ struct AppFeatureTests {
       $0.palette = nil
     }
     #expect(reactivatedPIDs.value == [42])
+    #expect(inputSourceEvents.value == ["activate", "restore"])
   }
 
   @Test
@@ -53,6 +63,7 @@ struct AppFeatureTests {
       AppFeature()
     } withDependencies: {
       $0.hotkeyClient.setArmed = { _ in }
+      $0.inputSourceServiceClient.restorePreviousSource = { }
       $0.dialogNavigationClient.navigate = { targetDialog, path in
         navigated.withValue { $0.append((targetDialog, path)) }
       }
@@ -147,6 +158,54 @@ struct AppFeatureTests {
     await store.receive(\.searchResultsUpdated) {
       $0.isSearching = false
       $0.results = [finderRecent, spotlightOther]
+    }
+  }
+
+  @Test
+  func `floating button coalesces dialog movement and opens palette on tap`() async {
+    let clock = TestClock()
+    let initialFrame = CGRect(x: 100, y: 100, width: 700, height: 420)
+    let intermediateFrame = CGRect(x: 180, y: 120, width: 700, height: 420)
+    let finalFrame = CGRect(x: 300, y: 160, width: 700, height: 420)
+
+    let initialDialog = ActiveDialog(pid: 50, appName: "TextEdit", kind: .open, frame: initialFrame)
+    let movedOnce = ActiveDialog(pid: 50, appName: "TextEdit", kind: .open, frame: intermediateFrame)
+    let movedTwice = ActiveDialog(pid: 50, appName: "TextEdit", kind: .open, frame: finalFrame)
+
+    let store = TestStore(initialState: AppFeature.State()) {
+      AppFeature()
+    } withDependencies: {
+      $0.continuousClock = clock
+      $0.hotkeyClient.setArmed = { _ in }
+      $0.inputSourceServiceClient.activatePreferredSource = { }
+      $0.inputSourceServiceClient.restorePreviousSource = { }
+    }
+
+    await store.send(.activeDialogChanged(initialDialog)) {
+      $0.activeDialog = initialDialog
+      $0.floatingButtonDialogFrame = initialFrame
+    }
+
+    await store.send(.activeDialogChanged(movedOnce)) {
+      $0.activeDialog = movedOnce
+    }
+    await clock.advance(by: .milliseconds(500))
+
+    await store.send(.activeDialogChanged(movedTwice)) {
+      $0.activeDialog = movedTwice
+    }
+
+    await clock.advance(by: AppFeature.buttonPositionCoalesceInterval)
+    await store.receive(\.floatingButtonPositionCoalesced) {
+      $0.floatingButtonDialogFrame = finalFrame
+    }
+
+    await store.send(.floatingButtonTapped) {
+      $0.palette = FolderPalette.State(dialog: movedTwice)
+    }
+
+    await store.send(.paletteResignedKey) {
+      $0.palette = nil
     }
   }
 }

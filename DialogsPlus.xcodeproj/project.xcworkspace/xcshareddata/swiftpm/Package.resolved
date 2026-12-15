@@ -1,5 +1,5 @@
 {
-  "originHash" : "d2f6d253c11292ea7390a55ae00788d0eb93d06b9f87c134660188dc480a7eee",
+  "originHash" : "32cffff114336a188a9a5f152951540b696d9ea209b6ba41f065ae1edfe1e596",
   "pins" : [
     {
       "identity" : "combine-schedulers",
@@ -11,12 +11,21 @@
       }
     },
     {
+      "identity" : "rbkit",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/roeybiran/RBKit",
+      "state" : {
+        "branch" : "main",
+        "revision" : "3b2b68597f6b69c37b711995d6703445bc409ea2"
+      }
+    },
+    {
       "identity" : "sparkle",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/sparkle-project/Sparkle",
       "state" : {
-        "revision" : "ab7d71291238df6e0492143b120c9b696a35f603",
-        "version" : "2.10.1"
+        "revision" : "bef2743ccad93e1c04e70c44cd80252d90d2637f",
+        "version" : "2.11.0"
       }
     },
     {

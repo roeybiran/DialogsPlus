@@ -74,27 +74,38 @@ final class FolderPaletteController: NSObject, NSWindowDelegate {
 
   private func positionPanel(relativeTo axFrame: CGRect?) {
     let panelSize = panel.frame.size
-    let anchorRect: CGRect
-    let screen: NSScreen?
+    let padding: CGFloat = 12
 
     if let axFrame {
-      anchorRect = AXHelpers.appKitRect(fromAXRect: axFrame)
-      let center = CGPoint(x: anchorRect.midX, y: anchorRect.midY)
-      screen = NSScreen.screens.first { $0.frame.contains(center) } ?? NSScreen.main
-    } else {
-      screen = NSScreen.main ?? NSScreen.screens.first
-      anchorRect = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1200, height: 800)
+      let dialogRect = AXHelpers.appKitRect(fromAXRect: axFrame)
+      let dialogCenter = CGPoint(x: dialogRect.midX, y: dialogRect.midY)
+      let screen = NSScreen.screens.first { $0.frame.contains(dialogCenter) } ?? NSScreen.main
+      let screenFrame = screen?.frame ?? dialogRect
+      let buttonFrame = FloatingButtonPositioner.panelFrame(
+        forDialogAppKitRect: dialogRect,
+        in: screenFrame,
+      )
+
+      let shadowInset = FloatingButtonView.shadowPadding
+      let rawMaxX = buttonFrame.maxX - shadowInset
+      let rawTopY = buttonFrame.minY + shadowInset - 6
+
+      var originX = rawMaxX - panelSize.width
+      var originY = rawTopY - panelSize.height
+
+      if let visible = screen?.visibleFrame {
+        originX = min(max(originX, visible.minX + padding), visible.maxX - panelSize.width - padding)
+        originY = min(max(originY, visible.minY + padding), visible.maxY - panelSize.height - padding)
+      }
+
+      panel.setFrameOrigin(NSPoint(x: round(originX), y: round(originY)))
+      return
     }
 
-    var originX = anchorRect.midX - panelSize.width / 2
-    var originY = anchorRect.midY - panelSize.height / 2 + 40
-
-    if let visible = screen?.visibleFrame {
-      let padding: CGFloat = 16
-      originX = min(max(originX, visible.minX + padding), visible.maxX - panelSize.width - padding)
-      originY = min(max(originY, visible.minY + padding), visible.maxY - panelSize.height - padding)
-    }
-
+    let screen = NSScreen.main ?? NSScreen.screens.first
+    let visible = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1200, height: 800)
+    let originX = visible.midX - panelSize.width / 2
+    let originY = visible.midY - panelSize.height / 2 + 40
     panel.setFrameOrigin(NSPoint(x: round(originX), y: round(originY)))
   }
 
@@ -112,7 +123,7 @@ final class FolderPaletteController: NSObject, NSWindowDelegate {
     )
 
     if let visible = panel.screen?.visibleFrame {
-      let padding: CGFloat = 16
+      let padding: CGFloat = 12
       if newFrame.minY < visible.minY + padding {
         newFrame.origin.y = visible.minY + padding
       }

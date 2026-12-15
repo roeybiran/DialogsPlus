@@ -25,7 +25,8 @@ nonisolated extension DialogNavigationClient: DependencyKey {
       reactivateApp: { pid in
         @Dependency(\.nsRunningApplicationClient) var nsRunningApplicationClient
         guard let app = nsRunningApplicationClient.initWithPID(pid) else { return }
-        _ = nsRunningApplicationClient.activate(app, [])
+        NSApp.yieldActivation(to: app)
+        _ = nsRunningApplicationClient.activate(app, .activateIgnoringOtherApps)
       },
     )
   }
@@ -56,7 +57,8 @@ private final class LiveDialogNavigator {
       return
     }
 
-    _ = nsRunningApplicationClient.activate(app, [])
+    NSApp.yieldActivation(to: app)
+    _ = nsRunningApplicationClient.activate(app, .activateIgnoringOtherApps)
     try? await clock.sleep(for: .milliseconds(70))
 
     let savedPasteboardItems = snapshotPasteboard()

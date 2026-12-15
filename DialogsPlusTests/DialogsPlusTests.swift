@@ -1,12 +1,21 @@
 import AppKit
+import RBMenuBarApp
 import Testing
 @testable import DialogsPlus
 
 @MainActor
-struct MainMenuTests {
+struct DialogsPlusTests {
   @Test
-  func `main menu has app, edit and window menus`() {
-    let menu = MainMenu.make()
-    #expect(menu.items.compactMap(\.submenu?.title).dropFirst() == ["Edit", "Window"])
+  func `app config uses system symbol, accessibility permission, onboarding, and input source setting`() {
+    let config = AppDelegate().makeRBMenuBarAppConfig()
+
+    #expect(config.statusItemImage == .systemSymbol("folder.badge.gearshape", accessibilityDescription: "DialogsPlus"))
+    #expect(config.permissions.count == 1)
+    #expect(config.licensing == nil)
+    #expect(config.analyticsAppID == nil)
+    #expect(config.onboarding != nil)
+    #expect(config.showsInputSourceSetting == true)
+    #expect(config.showsPreferredScreenSetting == false)
+    #expect(config.helpURL == config.websiteURL)
   }
 }

@@ -19,8 +19,11 @@
         "up-to-next-major-version": "1.26.2",
       },
     }, {
-      "kind": "local",
-      "path": "../RBKit",
+      "kind": "remote",
+      "repository": "https://github.com/roeybiran/RBKit",
+      "version": {
+        "branch": "main",
+      },
     },
   ],
   "files": [
@@ -29,6 +32,14 @@
       "path": "DialogsPlus",
       "target-membership": [
         "DialogsPlus",
+      ],
+      "membership-exceptions": [
+        {
+          "target": "DialogsPlus",
+          "exclusions": [
+            "Resources/Info.plist",
+          ],
+        },
       ],
     },
     { "kind": "folder", "path": "DialogsPlusTests", "target-membership": [ "DialogsPlusTests" ] },
@@ -57,7 +68,15 @@
       "package-product-members": [
         {
           "package": "RBKit",
+          "product-name": "PermissionsKit",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
+          "package": "RBKit",
           "product-name": "RBKit",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
+          "package": "RBKit",
+          "product-name": "RBMenuBarApp",
           "build-phase": { "build-phase": "frameworks" },
         }, {
           "package": "swift-composable-architecture",
@@ -76,6 +95,7 @@
         "DEAD_CODE_STRIPPING": "YES",
         "ENABLE_HARDENED_RUNTIME": "YES",
         "GENERATE_INFOPLIST_FILE": "YES",
+        "INFOPLIST_FILE": "DialogsPlus/Resources/Info.plist",
         "INFOPLIST_KEY_CFBundleDisplayName": "DialogsPlus",
         "INFOPLIST_KEY_LSApplicationCategoryType": "public.app-category.productivity",
         "INFOPLIST_KEY_LSUIElement": "YES",
