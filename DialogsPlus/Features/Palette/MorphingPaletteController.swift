@@ -2,7 +2,6 @@ import AppKit
 import ComposableArchitecture
 import OSLog
 import QuartzCore
-import RBKit
 
 // MARK: - MorphingPalettePositioner
 
@@ -28,21 +27,27 @@ nonisolated enum MorphingPalettePositioner {
     return CGRect(x: round(x), y: round(y), width: size.width, height: size.height)
   }
 
-  /// Expands downward and leftward from the top-trailing button corner, clamped to `visibleFrame`.
+  /// Centers the expanded palette over the Open/Save dialog just below its toolbar, matching macOS Go to Folder.
   static func expandedFrame(
-    from buttonFrame: CGRect,
-    height: CGFloat,
+    forDialogAppKitRect dialogRect: CGRect,
     in visibleFrame: CGRect,
-    width: CGFloat = FolderPaletteContentView.width,
+    preferredSize: CGSize = FolderPaletteContentView.preferredSize,
   ) -> CGRect {
     let screenPadding: CGFloat = 12
-    let rawX = buttonFrame.maxX - width
-    let rawY = buttonFrame.maxY - height
+    let toolbarOffset: CGFloat = 48
+
+    let maxDialogWidth = max(280, dialogRect.width - 40)
+    let maxDialogHeight = max(220, dialogRect.height - 64)
+    let width = min(preferredSize.width, maxDialogWidth, visibleFrame.width - screenPadding * 2)
+    let height = min(preferredSize.height, maxDialogHeight, visibleFrame.height - screenPadding * 2)
+
+    let rawX = dialogRect.midX - width / 2
+    let rawY = dialogRect.maxY - toolbarOffset - height
 
     let x = min(max(rawX, visibleFrame.minX + screenPadding), visibleFrame.maxX - width - screenPadding)
     let y = min(max(rawY, visibleFrame.minY + screenPadding), visibleFrame.maxY - height - screenPadding)
 
-    return CGRect(x: round(x), y: round(y), width: width, height: ceil(height))
+    return CGRect(x: round(x), y: round(y), width: round(width), height: round(height))
   }
 }
 
@@ -56,6 +61,12 @@ final class MorphingPaletteController: NSObject, NSWindowDelegate {
     self.store = store
     panel = MorphingPanel(
       contentRect: NSRect(origin: .zero, size: MorphingPalettePositioner.buttonSize),
+      styleMask: [.borderless, .nonactivatingPanel],
+      backing: .buffered,
+      defer: false,
+    )
+    dimmerPanel = DimmerPanel(
+      contentRect: .zero,
       styleMask: [.borderless, .nonactivatingPanel],
       backing: .buffered,
       defer: false,
@@ -75,12 +86,23 @@ final class MorphingPaletteController: NSObject, NSWindowDelegate {
     panel.hidesOnDeactivate = false
     panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
 
+    dimmerPanel.level = .statusBar
+    dimmerPanel.isFloatingPanel = true
+    dimmerPanel.isOpaque = false
+    dimmerPanel.backgroundColor = .clear
+    dimmerPanel.hasShadow = false
+    dimmerPanel.hidesOnDeactivate = false
+    dimmerPanel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+    dimmerPanel.contentView = DimmerView { [weak store] in
+      store?.send(.paletteResignedKey)
+    }
+
     backdropView.material = .popover
     backdropView.blendingMode = .behindWindow
     backdropView.state = .active
     backdropView.wantsLayer = true
     backdropView.layer?.masksToBounds = true
-    backdropView.layer?.cornerRadius = Self.cornerRadius
+    backdropView.layer?.cornerRadius = Self.collapsedCornerRadius
     backdropView.layer?.borderWidth = 1
     backdropView.updateBorderColor()
     backdropView.autoresizingMask = [.width, .height]
@@ -90,6 +112,12 @@ final class MorphingPaletteController: NSObject, NSWindowDelegate {
     backdropView.addSubview(triggerButtonView)
 
     panel.contentView = backdropView
+  }
+
+  deinit {
+    if let outsideClickMonitor {
+      NSEvent.removeMonitor(outsideClickMonitor)
+    }
   }
 
   // MARK: Internal
@@ -116,7 +144,9 @@ final class MorphingPaletteController: NSObject, NSWindowDelegate {
 
     if let paletteStore {
       if activePaletteStore == nil {
-        expand(store: paletteStore, from: targetButtonFrame, in: visibleFrame)
+        expand(store: paletteStore, from: targetButtonFrame, over: dialogRect, in: visibleFrame)
+      } else if dimmerPanel.isVisible, dimmerPanel.frame != dialogRect {
+        dimmerPanel.setFrame(dialogRect, display: true)
       }
     } else {
       if activePaletteStore != nil {
@@ -132,12 +162,17 @@ final class MorphingPaletteController: NSObject, NSWindowDelegate {
 
   func hideAll() {
     animationGeneration &+= 1
+    removeOutsideClickMonitor()
     activePaletteStore = nil
     paletteContentView?.removeFromSuperview()
     paletteContentView = nil
     triggerButtonView.isHidden = false
-    backdropView.layer?.cornerRadius = Self.cornerRadius
+    backdropView.layer?.cornerRadius = Self.collapsedCornerRadius
     panel.allowBecomingKey = false
+    if dimmerPanel.isVisible {
+      dimmerPanel.orderOut(nil)
+      dimmerPanel.alphaValue = 0
+    }
     guard panel.isVisible else { return }
     panel.orderOut(nil)
   }
@@ -154,15 +189,18 @@ final class MorphingPaletteController: NSObject, NSWindowDelegate {
   // MARK: Private
 
   private static let logger = Logger(subsystem: "DialogsPlus", category: "Palette")
-  private static let cornerRadius: CGFloat = 10
+  private static let collapsedCornerRadius: CGFloat = 10
+  private static let expandedCornerRadius: CGFloat = 12
 
   private let store: StoreOf<AppFeature>
   private let panel: MorphingPanel
+  private let dimmerPanel: DimmerPanel
   private let backdropView: BorderedVisualEffectView
   private let triggerButtonView: TriggerButtonView
 
   private var paletteContentView: FolderPaletteContentView?
   private var activePaletteStore: StoreOf<FolderPalette>?
+  private nonisolated(unsafe) var outsideClickMonitor: Any?
   private var animationGeneration: UInt64 = 0
   private var lastButtonFrame = CGRect(origin: .zero, size: MorphingPalettePositioner.buttonSize)
   private var lastVisibleFrame = CGRect(x: 0, y: 0, width: 1440, height: 900)
@@ -170,6 +208,7 @@ final class MorphingPaletteController: NSObject, NSWindowDelegate {
   private func expand(
     store paletteStore: StoreOf<FolderPalette>,
     from buttonFrame: CGRect,
+    over dialogRect: CGRect,
     in visibleFrame: CGRect,
   ) {
     Self.logger.info(
@@ -185,21 +224,28 @@ final class MorphingPaletteController: NSObject, NSWindowDelegate {
 
     paletteContentView?.removeFromSuperview()
     paletteContentView = nil
-    let contentView = FolderPaletteContentView(store: paletteStore) { [weak self] newHeight in
-      self?.handleExpandedHeightChange(newHeight)
-    }
-    let targetHeight = contentView.idealHeight
+    let contentView = FolderPaletteContentView(store: paletteStore)
     let targetFrame = MorphingPalettePositioner.expandedFrame(
-      from: buttonFrame,
-      height: targetHeight,
+      forDialogAppKitRect: dialogRect,
       in: visibleFrame,
     )
 
     activePaletteStore = paletteStore
     triggerButtonView.isHidden = true
+    backdropView.layer?.cornerRadius = Self.expandedCornerRadius
 
     panel.allowBecomingKey = true
     panel.makeKeyAndOrderFront(nil)
+    installOutsideClickMonitor()
+
+    dimmerPanel.setFrame(dialogRect, display: true)
+    dimmerPanel.alphaValue = 0
+    dimmerPanel.order(.below, relativeTo: panel.windowNumber)
+    NSAnimationContext.runAnimationGroup { context in
+      context.duration = 0.15
+      context.timingFunction = MorphingPanel.easeOutTiming
+      dimmerPanel.animator().alphaValue = 1
+    }
 
     panel.animateFrame(targetFrame, duration: 0.15) { [weak self] in
       guard let self, animationGeneration == generation, activePaletteStore != nil else { return }
@@ -222,12 +268,27 @@ final class MorphingPaletteController: NSObject, NSWindowDelegate {
     Self.logger.info("Collapsing palette back to button")
     animationGeneration &+= 1
     let generation = animationGeneration
+    removeOutsideClickMonitor()
     activePaletteStore = nil
     panel.allowBecomingKey = false
     panel.resignKey()
 
     paletteContentView?.removeFromSuperview()
     paletteContentView = nil
+    backdropView.layer?.cornerRadius = Self.collapsedCornerRadius
+
+    if dimmerPanel.isVisible {
+      NSAnimationContext.runAnimationGroup { context in
+        context.duration = 0.13
+        context.timingFunction = MorphingPanel.easeOutTiming
+        dimmerPanel.animator().alphaValue = 0
+      } completionHandler: { [weak self] in
+        MainActor.assumeIsolated {
+          guard let self, self.animationGeneration == generation, self.activePaletteStore == nil else { return }
+          self.dimmerPanel.orderOut(nil)
+        }
+      }
+    }
 
     panel.animateFrame(buttonFrame, duration: 0.13) { [weak self] in
       guard let self, animationGeneration == generation, activePaletteStore == nil else { return }
@@ -235,24 +296,21 @@ final class MorphingPaletteController: NSObject, NSWindowDelegate {
     }
   }
 
-  private func handleExpandedHeightChange(_ newHeight: CGFloat) {
-    guard activePaletteStore != nil, paletteContentView != nil else { return }
-    let roundedHeight = ceil(newHeight)
-    let currentFrame = panel.frame
-    guard abs(currentFrame.height - roundedHeight) >= 1 else { return }
-
-    // Keep the top edge pinned while typing so the search field never jumps vertically.
-    let padding: CGFloat = 12
-    var newFrame = NSRect(
-      x: currentFrame.origin.x,
-      y: currentFrame.maxY - roundedHeight,
-      width: FolderPaletteContentView.width,
-      height: roundedHeight,
-    )
-    if newFrame.minY < lastVisibleFrame.minY + padding {
-      newFrame.origin.y = lastVisibleFrame.minY + padding
+  private func installOutsideClickMonitor() {
+    removeOutsideClickMonitor()
+    outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self, self.activePaletteStore != nil else { return }
+        self.store.send(.paletteResignedKey)
+      }
     }
-    panel.setFrame(newFrame, display: true, animate: false)
+  }
+
+  private func removeOutsideClickMonitor() {
+    if let outsideClickMonitor {
+      NSEvent.removeMonitor(outsideClickMonitor)
+      self.outsideClickMonitor = nil
+    }
   }
 }
 
@@ -344,6 +402,49 @@ private final class BorderedVisualEffectView: NSVisualEffectView {
       layer?.borderColor = NSColor.labelColor.withAlphaComponent(0.15).cgColor
     }
   }
+}
+
+// MARK: - DimmerPanel
+
+private final class DimmerPanel: NSPanel {
+  override var canBecomeKey: Bool {
+    false
+  }
+
+  override var canBecomeMain: Bool {
+    false
+  }
+}
+
+// MARK: - DimmerView
+
+private final class DimmerView: NSView {
+
+  // MARK: Lifecycle
+
+  init(onTap: @escaping () -> Void) {
+    self.onTap = onTap
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.backgroundColor = NSColor.black.withAlphaComponent(0.55).cgColor
+    layer?.cornerRadius = 16
+    layer?.masksToBounds = true
+  }
+
+  @available(*, unavailable)
+  required init?(coder _: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  // MARK: Internal
+
+  override func mouseDown(with _: NSEvent) {
+    onTap()
+  }
+
+  // MARK: Private
+
+  private let onTap: () -> Void
 }
 
 // MARK: - MorphingPanel

@@ -8,15 +8,12 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDa
 
   // MARK: Lifecycle
 
-  init(store: StoreOf<FolderPalette>, onIdealHeightChange: @escaping (CGFloat) -> Void) {
+  init(store: StoreOf<FolderPalette>) {
     self.store = store
-    self.onIdealHeightChange = onIdealHeightChange
-    super.init(frame: NSRect(x: 0, y: 0, width: Self.width, height: 180))
+    super.init(frame: NSRect(origin: .zero, size: Self.preferredSize))
     wantsLayer = true
 
     setupViews()
-    // Send .onAppear BEFORE starting observation so initial recent folders are populated
-    // synchronously and `idealHeight` is exact on the very first frame.
     store.send(.onAppear)
     startObserving()
   }
@@ -32,25 +29,10 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDa
 
   // MARK: Internal
 
-  nonisolated static let width: CGFloat = 320
-  static let maxListHeight: CGFloat = 260
-  static let rowHeight: CGFloat = 25
+  nonisolated static let preferredSize = CGSize(width: 420, height: 330)
+  static let rowHeight: CGFloat = 26
   static let rowSpacing: CGFloat = 1
-  static let listVerticalPadding: CGFloat = 5
-
-  var idealHeight: CGFloat {
-    let headerHeight: CGFloat = 36
-    let scopeBarHeight: CGFloat = 30
-    let dividersHeight: CGFloat = 2
-    let listHeight: CGFloat =
-      results.isEmpty
-        ? 48
-        : min(
-          CGFloat(results.count) * (Self.rowHeight + Self.rowSpacing) + Self.listVerticalPadding * 2,
-          Self.maxListHeight,
-        )
-    return headerHeight + scopeBarHeight + dividersHeight + listHeight
-  }
+  static let listVerticalPadding: CGFloat = 6
 
   func focusSearchField() {
     window?.makeFirstResponder(searchField)
@@ -126,12 +108,11 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDa
   @Dependency(\.nsWorkspaceClient) private var nsWorkspaceClient
 
   private let store: StoreOf<FolderPalette>
-  private let onIdealHeightChange: (CGFloat) -> Void
 
   private let searchIconView = NSImageView()
   private let searchField = NSTextField()
   private let spinner = NSProgressIndicator()
-  private let clearButton = NSButton()
+  private let closeButton = NSButton()
   private let topDivider = NSBox()
   private let bottomDivider = NSBox()
   private let recentsScopeButton = ScopePillButton(title: FolderPalette.Scope.recents.rawValue)
@@ -143,7 +124,6 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDa
   private var observationToken: ObserveToken?
   private var results = [FolderSearchResult]()
   private var selectedIndex = 0
-  private var lastReportedHeight: CGFloat = 0
 
   private func setupViews() {
     let headerContainer = makeSearchHeader()
@@ -166,7 +146,7 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDa
       headerContainer.topAnchor.constraint(equalTo: topAnchor),
       headerContainer.leadingAnchor.constraint(equalTo: leadingAnchor),
       headerContainer.trailingAnchor.constraint(equalTo: trailingAnchor),
-      headerContainer.heightAnchor.constraint(equalToConstant: 36),
+      headerContainer.heightAnchor.constraint(equalToConstant: 42),
 
       topDivider.topAnchor.constraint(equalTo: headerContainer.bottomAnchor),
       topDivider.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -175,7 +155,7 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDa
       scopeContainer.topAnchor.constraint(equalTo: topDivider.bottomAnchor),
       scopeContainer.leadingAnchor.constraint(equalTo: leadingAnchor),
       scopeContainer.trailingAnchor.constraint(equalTo: trailingAnchor),
-      scopeContainer.heightAnchor.constraint(equalToConstant: 30),
+      scopeContainer.heightAnchor.constraint(equalToConstant: 32),
 
       bottomDivider.topAnchor.constraint(equalTo: scopeContainer.bottomAnchor),
       bottomDivider.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -197,12 +177,12 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDa
     let container = NSView()
 
     searchIconView.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: "Search")
-    searchIconView.symbolConfiguration = .init(pointSize: 13, weight: .medium)
+    searchIconView.symbolConfiguration = .init(pointSize: 13.5, weight: .medium)
     searchIconView.contentTintColor = .secondaryLabelColor
     searchIconView.translatesAutoresizingMaskIntoConstraints = false
 
-    searchField.placeholderString = "Go to folder…"
-    searchField.font = .systemFont(ofSize: 13.5)
+    searchField.placeholderString = "Go to Folder"
+    searchField.font = .systemFont(ofSize: 14)
     searchField.isBordered = false
     searchField.drawsBackground = false
     searchField.focusRingType = .none
@@ -216,37 +196,37 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDa
     spinner.isDisplayedWhenStopped = false
     spinner.translatesAutoresizingMaskIntoConstraints = false
 
-    clearButton.image = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "Clear")
-    clearButton.symbolConfiguration = .init(pointSize: 12.5, weight: .regular)
-    clearButton.contentTintColor = .secondaryLabelColor
-    clearButton.isBordered = false
-    clearButton.bezelStyle = .inline
-    clearButton.target = self
-    clearButton.action = #selector(clearButtonClicked)
-    clearButton.isHidden = true
-    clearButton.translatesAutoresizingMaskIntoConstraints = false
+    closeButton.image = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "Close")
+    closeButton.symbolConfiguration = .init(pointSize: 13.5, weight: .regular)
+    closeButton.contentTintColor = .secondaryLabelColor
+    closeButton.isBordered = false
+    closeButton.bezelStyle = .inline
+    closeButton.toolTip = "Close (Esc)"
+    closeButton.target = self
+    closeButton.action = #selector(closeButtonClicked)
+    closeButton.translatesAutoresizingMaskIntoConstraints = false
 
-    for subview in [searchIconView, searchField, spinner, clearButton] {
+    for subview in [searchIconView, searchField, spinner, closeButton] {
       container.addSubview(subview)
     }
 
     NSLayoutConstraint.activate([
-      searchIconView.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 11),
+      searchIconView.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 13),
       searchIconView.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-      searchIconView.widthAnchor.constraint(equalToConstant: 15),
-      searchIconView.heightAnchor.constraint(equalToConstant: 15),
+      searchIconView.widthAnchor.constraint(equalToConstant: 16),
+      searchIconView.heightAnchor.constraint(equalToConstant: 16),
 
-      searchField.leadingAnchor.constraint(equalTo: searchIconView.trailingAnchor, constant: 7),
+      searchField.leadingAnchor.constraint(equalTo: searchIconView.trailingAnchor, constant: 8),
       searchField.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-      searchField.trailingAnchor.constraint(equalTo: clearButton.leadingAnchor, constant: -6),
+      searchField.trailingAnchor.constraint(equalTo: spinner.leadingAnchor, constant: -6),
 
-      clearButton.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -10),
-      clearButton.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-      clearButton.widthAnchor.constraint(equalToConstant: 16),
-      clearButton.heightAnchor.constraint(equalToConstant: 16),
+      spinner.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -6),
+      spinner.centerYAnchor.constraint(equalTo: container.centerYAnchor),
 
-      spinner.centerXAnchor.constraint(equalTo: clearButton.centerXAnchor),
-      spinner.centerYAnchor.constraint(equalTo: clearButton.centerYAnchor),
+      closeButton.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -12),
+      closeButton.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+      closeButton.widthAnchor.constraint(equalToConstant: 18),
+      closeButton.heightAnchor.constraint(equalToConstant: 18),
     ])
 
     return container
@@ -267,13 +247,13 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDa
     container.addSubview(searchScopeButton)
 
     NSLayoutConstraint.activate([
-      recentsScopeButton.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 9),
+      recentsScopeButton.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 12),
       recentsScopeButton.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-      recentsScopeButton.heightAnchor.constraint(equalToConstant: 20),
+      recentsScopeButton.heightAnchor.constraint(equalToConstant: 21),
 
       searchScopeButton.leadingAnchor.constraint(equalTo: recentsScopeButton.trailingAnchor, constant: 4),
       searchScopeButton.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-      searchScopeButton.heightAnchor.constraint(equalToConstant: 20),
+      searchScopeButton.heightAnchor.constraint(equalToConstant: 21),
     ])
 
     return container
@@ -310,7 +290,7 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDa
     scrollView.scrollerStyle = .overlay
     scrollView.automaticallyAdjustsContentInsets = false
     scrollView.contentInsets = NSEdgeInsets(top: Self.listVerticalPadding, left: 0, bottom: Self.listVerticalPadding, right: 0)
-    scrollView.hasVerticalScroller = false
+    scrollView.hasVerticalScroller = true
     scrollView.autohidesScrollers = true
   }
 
@@ -328,10 +308,8 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDa
 
     if store.isSearching {
       spinner.startAnimation(nil)
-      clearButton.isHidden = true
     } else {
       spinner.stopAnimation(nil)
-      clearButton.isHidden = store.query.isEmpty
     }
 
     recentsScopeButton.isSelectedScope = store.selectedScope == .recents
@@ -342,9 +320,6 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDa
     let selectionChanged = store.selectedIndex != selectedIndex
     results = newResults
     selectedIndex = store.selectedIndex
-
-    let contentHeight = CGFloat(results.count) * (Self.rowHeight + Self.rowSpacing) + Self.listVerticalPadding * 2
-    scrollView.hasVerticalScroller = contentHeight > Self.maxListHeight
 
     if resultsChanged {
       tableView.reloadData()
@@ -377,12 +352,6 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDa
         }
       }
     }
-
-    let nextHeight = idealHeight
-    if abs(nextHeight - lastReportedHeight) >= 1 {
-      lastReportedHeight = nextHeight
-      onIdealHeightChange(nextHeight)
-    }
   }
 
   private func refreshVisibleRowSelectionColors() {
@@ -396,8 +365,8 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDa
   }
 
   @objc
-  private func clearButtonClicked() {
-    store.send(.clearQueryButtonTapped)
+  private func closeButtonClicked() {
+    store.send(.escapeKeyPressed)
   }
 
   @objc
@@ -499,12 +468,12 @@ private final class FolderResultCellView: NSTableCellView {
     iconView.imageScaling = .scaleProportionallyDown
     iconView.translatesAutoresizingMaskIntoConstraints = false
 
-    nameLabel.font = .systemFont(ofSize: 12.5, weight: .medium)
+    nameLabel.font = .systemFont(ofSize: 13, weight: .medium)
     nameLabel.lineBreakMode = .byTruncatingTail
     nameLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
     nameLabel.translatesAutoresizingMaskIntoConstraints = false
 
-    pathLabel.font = .systemFont(ofSize: 10.5)
+    pathLabel.font = .systemFont(ofSize: 11)
     pathLabel.lineBreakMode = .byTruncatingHead
     pathLabel.alignment = .right
     pathLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -516,16 +485,16 @@ private final class FolderResultCellView: NSTableCellView {
     addSubview(pathLabel)
 
     NSLayoutConstraint.activate([
-      iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+      iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
       iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
       iconView.widthAnchor.constraint(equalToConstant: 16),
       iconView.heightAnchor.constraint(equalToConstant: 16),
 
-      nameLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 7),
+      nameLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 8),
       nameLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
 
-      pathLabel.leadingAnchor.constraint(greaterThanOrEqualTo: nameLabel.trailingAnchor, constant: 10),
-      pathLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+      pathLabel.leadingAnchor.constraint(greaterThanOrEqualTo: nameLabel.trailingAnchor, constant: 12),
+      pathLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
       pathLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
     ])
   }
