@@ -102,6 +102,7 @@ struct AppFeatureTests {
 
     await store.send(.queryChanged("dev")) {
       $0.query = "dev"
+      $0.selectedScope = .search
       $0.isSearching = true
     }
 
@@ -119,7 +120,7 @@ struct AppFeatureTests {
   }
 
   @Test
-  func `folder palette shows finder recents when empty and merges with search results when querying`() async {
+  func `folder palette switches between recents and search scopes with query`() async {
     let dialog = ActiveDialog(pid: 7, appName: "TextEdit", kind: .open, frame: nil)
     let clock = TestClock()
     let finderRecent = FolderSearchResult(path: "/Users/roey/Desktop", name: "Desktop", lastUsedDate: nil)
@@ -143,21 +144,27 @@ struct AppFeatureTests {
 
     await store.send(.onAppear) {
       $0.finderRecentFolders = [finderRecent]
+      $0.selectedScope = .recents
       $0.results = [finderRecent]
     }
-    #expect(store.state.sectionHeaderTitle == "Recent Folders")
 
     await store.send(.queryChanged("d")) {
       $0.query = "d"
+      $0.selectedScope = .search
       $0.isSearching = true
       $0.results = [finderRecent]
     }
-    #expect(store.state.sectionHeaderTitle == "Search Results")
 
     await clock.advance(by: .milliseconds(90))
     await store.receive(\.searchResultsUpdated) {
       $0.isSearching = false
       $0.results = [finderRecent, spotlightOther]
+    }
+
+    await store.send(.queryChanged("")) {
+      $0.query = ""
+      $0.selectedScope = .recents
+      $0.results = [finderRecent]
     }
   }
 

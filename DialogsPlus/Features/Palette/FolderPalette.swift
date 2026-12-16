@@ -6,6 +6,11 @@ struct FolderPalette {
 
   // MARK: Internal
 
+  enum Scope: String, CaseIterable, Equatable, Sendable {
+    case recents = "Recents"
+    case search = "Search"
+  }
+
   @ObservableState
   struct State: Equatable {
     let dialog: ActiveDialog
@@ -14,13 +19,10 @@ struct FolderPalette {
     var query = ""
     var results: IdentifiedArrayOf<FolderSearchResult> = []
     var selectedIndex = 0
+    var selectedScope = Scope.recents
 
     var isSearchActive: Bool {
       !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    var sectionHeaderTitle: String {
-      isSearchActive ? "Search Results" : "Recent Folders"
     }
 
     var selectedResult: FolderSearchResult? {
@@ -38,6 +40,7 @@ struct FolderPalette {
     case queryChanged(String)
     case resultRowTapped(FolderSearchResult)
     case returnKeyPressed
+    case scopeSelected(Scope)
     case searchResultsUpdated(FolderSearchUpdate)
 
     @CasePathable
@@ -52,6 +55,7 @@ struct FolderPalette {
       switch action {
       case .clearQueryButtonTapped:
         state.query = ""
+        state.selectedScope = .recents
         state.selectedIndex = 0
         return runSearch(query: "", state: &state)
 
@@ -74,11 +78,14 @@ struct FolderPalette {
 
       case .onAppear:
         state.finderRecentFolders = finderRecentFoldersClient.recentFolders()
+        state.selectedScope = state.isSearchActive ? .search : .recents
         return runSearch(query: state.query, state: &state)
 
       case .queryChanged(let query):
         state.query = query
         state.selectedIndex = 0
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        state.selectedScope = trimmed.isEmpty ? .recents : .search
         return runSearch(query: query, state: &state)
 
       case .resultRowTapped(let result):
@@ -94,7 +101,28 @@ struct FolderPalette {
           .send(.delegate(.selectedFolder(state.dialog, selected.path))),
         )
 
+      case .scopeSelected(let scope):
+        guard state.selectedScope != scope else { return .none }
+        state.selectedScope = scope
+        state.selectedIndex = 0
+        switch scope {
+        case .recents:
+          state.query = ""
+          state.isSearching = false
+          state.results = IdentifiedArray(uniqueElements: state.finderRecentFolders)
+          return .cancel(id: CancelID.search)
+
+        case .search:
+          if state.isSearchActive {
+            return runSearch(query: state.query, state: &state)
+          }
+          state.isSearching = false
+          state.results = []
+          return .cancel(id: CancelID.search)
+        }
+
       case .searchResultsUpdated(let update):
+        guard state.selectedScope == .search else { return .none }
         let merged = mergeWithFinderRecents(
           spotlightResults: update.results,
           query: state.query,
@@ -127,7 +155,10 @@ struct FolderPalette {
 
     if trimmed.isEmpty {
       state.isSearching = false
-      state.results = IdentifiedArray(uniqueElements: state.finderRecentFolders)
+      state.results =
+        state.selectedScope == .recents
+          ? IdentifiedArray(uniqueElements: state.finderRecentFolders)
+          : []
       return .cancel(id: CancelID.search)
     }
 

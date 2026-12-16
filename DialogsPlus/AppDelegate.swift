@@ -27,27 +27,14 @@ final class AppDelegate: RBMenuBarAppDelegate<EmptyView, EmptyView> {
   override func applicationDidFinishLaunching(_ notification: Notification) {
     super.applicationDidFinishLaunching(notification)
 
-    floatingButtonController = FloatingButtonController { [weak self] in
-      self?.store.send(.floatingButtonTapped)
-    }
-    paletteController = FolderPaletteController { [weak self] in
-      self?.store.send(.paletteResignedKey)
-    }
+    paletteController = MorphingPaletteController(store: store)
 
     observationToken = observe { [weak self] in
       guard let self else { return }
-
-      floatingButtonController?.update(dialogAXFrame: store.floatingButtonDialogFrame)
-
-      if let paletteStore = store.scope(state: \.palette, action: \.palette) {
-        if !isPalettePresented {
-          isPalettePresented = true
-          paletteController?.show(store: paletteStore)
-        }
-      } else if isPalettePresented {
-        isPalettePresented = false
-        paletteController?.hide()
-      }
+      paletteController?.sync(
+        dialogAXFrame: store.floatingButtonDialogFrame,
+        paletteStore: store.scope(state: \.palette, action: \.palette),
+      )
     }
 
     store.send(.didFinishLaunching)
@@ -56,8 +43,7 @@ final class AppDelegate: RBMenuBarAppDelegate<EmptyView, EmptyView> {
   func applicationWillTerminate(_: Notification) {
     observationToken?.cancel()
     observationToken = nil
-    floatingButtonController?.hide()
-    paletteController?.hide()
+    paletteController?.hideAll()
     store.send(.didTerminate)
   }
 
@@ -67,8 +53,6 @@ final class AppDelegate: RBMenuBarAppDelegate<EmptyView, EmptyView> {
     AppFeature()
   }
 
-  private var floatingButtonController: FloatingButtonController?
-  private var paletteController: FolderPaletteController?
+  private var paletteController: MorphingPaletteController?
   private var observationToken: ObserveToken?
-  private var isPalettePresented = false
 }
