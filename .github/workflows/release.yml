@@ -174,6 +174,7 @@ jobs:
 
       - name: Generate Sparkle appcast
         env:
+          GH_TOKEN: ${{ github.token }}
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
         shell: bash
         run: |
@@ -186,10 +187,41 @@ jobs:
 
           rm -rf "$APPCAST_DIR"
           mkdir -p "$APPCAST_DIR"
+
+          # Fetch previous Sparkle releases (appcast.xml + up to 5 DMGs) for delta generation
+          SPARKLE_TAGS=()
+          while IFS= read -r tag; do
+            [ -z "$tag" ] && continue
+            [ "$tag" = "$GITHUB_REF_NAME" ] && continue
+            if gh release view "$tag" --json assets --jq '.assets[].name' | grep -qx 'appcast.xml'; then
+              SPARKLE_TAGS+=("$tag")
+              if [ "${#SPARKLE_TAGS[@]}" -ge 5 ]; then
+                break
+              fi
+            fi
+          done < <(gh release list --exclude-drafts --limit 20 --json tagName --jq '.[].tagName' || true)
+
+          if [ "${#SPARKLE_TAGS[@]}" -gt 0 ]; then
+            gh release download "${SPARKLE_TAGS[0]}" --pattern "appcast.xml" --dir "$APPCAST_DIR"
+            for tag in "${SPARKLE_TAGS[@]}"; do
+              gh release download "$tag" --pattern "*.dmg" --dir "$APPCAST_DIR" --clobber || true
+            done
+          fi
+
           cp "$DMG_PATH" "$APPCAST_DIR/"
+
+          # Generate release notes so Sparkle embeds the changelog in appcast.xml
+          NOTES_PATH="$APPCAST_DIR/$APP_NAME-$GITHUB_REF_NAME.md"
+          if ! gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
+            -f tag_name="$GITHUB_REF_NAME" \
+            --jq '.body' > "$NOTES_PATH" 2>/dev/null || [ ! -s "$NOTES_PATH" ]; then
+            rm -f "$NOTES_PATH"
+          fi
 
           printf '%s' "$SPARKLE_PRIVATE_KEY" | "$GENERATE_APPCAST" \
             --ed-key-file - \
+            --embed-release-notes \
+            --maximum-versions 0 \
             --download-url-prefix "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/" \
             --link "https://github.com/$GITHUB_REPOSITORY" \
             --full-release-notes-url "https://github.com/$GITHUB_REPOSITORY/releases/tag/$GITHUB_REF_NAME" \
@@ -207,6 +239,7 @@ jobs:
             ${{ env.EXPORT_PATH }}/${{ env.APP_NAME }}.app
             ${{ env.DMG_PATH }}
             ${{ env.APPCAST_PATH }}
+            ${{ env.APPCAST_DIR }}/*.delta
 
       - name: Create GitHub release
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
@@ -214,5 +247,6 @@ jobs:
           files: |
             ${{ env.DMG_PATH }}
             ${{ env.APPCAST_PATH }}
+            ${{ env.APPCAST_DIR }}/*.delta
           generate_release_notes: true
           prerelease: ${{ contains(github.ref_name, '-') }}
