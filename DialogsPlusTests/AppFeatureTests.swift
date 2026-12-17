@@ -215,4 +215,46 @@ struct AppFeatureTests {
       $0.palette = nil
     }
   }
+
+  @Test
+  func `folder palette loads open finder windows when finder scope is selected`() async {
+    let dialog = ActiveDialog(pid: 12, appName: "TextEdit", kind: .open, frame: nil)
+    let finderFolders = [
+      FolderSearchResult(path: "/Users/roey/Developer/DialogsPlus", name: "DialogsPlus", lastUsedDate: nil),
+      FolderSearchResult(path: "/Users/roey/Downloads", name: "Downloads", lastUsedDate: nil),
+    ]
+
+    let store = TestStore(initialState: FolderPalette.State(dialog: dialog)) {
+      FolderPalette()
+    } withDependencies: {
+      $0.finderWindowsClient.openFolders = { finderFolders }
+    }
+
+    await store.send(.scopeSelected(.finder)) {
+      $0.selectedScope = .finder
+      $0.isSearching = true
+    }
+
+    await store.receive(\.finderWindowsLoaded) {
+      $0.finderWindowFolders = finderFolders
+      $0.isSearching = false
+      $0.results = IdentifiedArray(uniqueElements: finderFolders)
+    }
+
+    await store.send(.cycleScope(1))
+    await store.receive(\.scopeSelected) {
+      $0.selectedScope = .search
+      $0.results = []
+    }
+
+    await store.send(.cycleScope(-1))
+    await store.receive(\.scopeSelected) {
+      $0.selectedScope = .finder
+      $0.isSearching = true
+      $0.results = IdentifiedArray(uniqueElements: finderFolders)
+    }
+    await store.receive(\.finderWindowsLoaded) {
+      $0.isSearching = false
+    }
+  }
 }

@@ -109,4 +109,29 @@ struct FolderSearchTests {
       "/Users/roey/Downloads",
     ])
   }
+
+  @Test
+  func `finder windows parser normalizes paths, filters non-dirs, and deduplicates`() {
+    let validDirs: Set = [
+      "/Users/roey/Developer/DialogsPlus",
+      "/Users/roey/Desktop",
+    ]
+
+    let parsed = FinderWindowsParser.parse(
+      rawPaths: [
+        "/Users/roey/Developer/DialogsPlus/",
+        "",
+        "/Users/roey/Desktop/notes.txt",
+        "/Users/roey/Desktop/",
+        "/Users/roey/Developer/DialogsPlus",
+      ],
+      isDirectory: { validDirs.contains($0) },
+    )
+
+    #expect(parsed.map(\.path) == [
+      "/Users/roey/Developer/DialogsPlus",
+      "/Users/roey/Desktop",
+    ])
+    #expect(parsed.map(\.name) == ["DialogsPlus", "Desktop"])
+  }
 }

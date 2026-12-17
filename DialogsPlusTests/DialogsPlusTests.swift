@@ -17,5 +17,9 @@ struct DialogsPlusTests {
     #expect(config.showsInputSourceSetting == true)
     #expect(config.showsPreferredScreenSetting == false)
     #expect(config.helpURL == config.websiteURL)
+    #expect(config.menuItems.map(\.title) == ["Next Tab", "Previous Tab"])
+    #expect(config.menuItems[0].keyEquivalent == "\t")
+    #expect(config.menuItems[0].keyEquivalentModifierMask == [.control])
+    #expect(config.menuItems[1].keyEquivalentModifierMask == [.control, .shift])
   }
 }
