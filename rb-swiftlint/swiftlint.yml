@@ -53,3 +53,48 @@ custom_rules:
     - typeidentifier
     message: "Instead of using `@unchecked Sendable`, consider a safe alternative like a standard `Sendable` conformance or using `@preconcurrency import`. If you really must use `@unchecked Sendable`, you can add a `// swiftlint:disable:next no_unchecked_sendable` annotation with an explanation for how we know the type is thread-safe, and why we have to use @unchecked Sendable instead of Sendable. More explanation and suggested safe alternatives are available at https://github.com/airbnb/swift#unchecked-sendable."
     severity: error
+  dependency_var_name_matches_keypath:
+    name: "@Dependency variable name must match key path"
+    regex: '@Dependency\(\s*\\\.([A-Za-z_][A-Za-z0-9_]*)\s*\)\s*(?:(?:private|fileprivate|internal|public|package|open|nonisolated|@\w+(?:\([^)]*\))?)\s+)*(?:var|let)\s+`?(?!\1\b)([A-Za-z_][A-Za-z0-9_]*)`?'
+    excluded_match_kinds:
+      - comment
+      - doccomment
+      - string
+    message: "The variable name for `@Dependency(\\.foo)` must match the key path name (`foo`)."
+    severity: error
+  optional_case_none:
+    name: "Use `case .none` instead of `case nil`"
+    regex: '^\s*case\b[^:\n=]*\bnil\b[^:\n=]*:'
+    excluded_match_kinds:
+      - comment
+      - doccomment
+      - string
+    message: "Use `case .none` instead of `case nil` when matching Optionals in a switch."
+    severity: error
+  dependency_key_in_extension:
+    name: "Conform to `DependencyKey` in a separate extension"
+    regex: '@DependencyClient\s+[^\n{]*\b(?:Test)?DependencyKey\b'
+    excluded_match_kinds:
+      - comment
+      - doccomment
+      - string
+    message: "Declare `DependencyKey` / `TestDependencyKey` conformance in a separate extension after the interface."
+    severity: error
+  dependency_values_after_key:
+    name: "`extension DependencyValues` must come after `DependencyKey`"
+    regex: '(?s)\bextension\s+DependencyValues\b.*\bextension\s+\w+\s*:\s*(?:nonisolated\s+)?(?:Test)?DependencyKey\b'
+    excluded_match_kinds:
+      - comment
+      - doccomment
+      - string
+    message: "Order dependency files as: interface, `extension FooClient: DependencyKey`, then `extension DependencyValues`."
+    severity: error
+  no_implicit_init:
+    name: "Avoid implicit `.init(...)`"
+    regex: '(?<![A-Za-z0-9_)\]>?!`])\.init\s*[<({]'
+    excluded_match_kinds:
+      - comment
+      - doccomment
+      - string
+    message: "Use an explicit type name (e.g. `MyType(...)`) instead of implicit `.init(...)`."
+    severity: error

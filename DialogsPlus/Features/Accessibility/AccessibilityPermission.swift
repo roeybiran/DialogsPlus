@@ -16,30 +16,26 @@ nonisolated struct AccessibilityPermissionClient: Sendable {
 // MARK: DependencyKey
 
 nonisolated extension AccessibilityPermissionClient: DependencyKey {
-  static var liveValue: Self {
-    Self(
-      isGranted: {
-        @Dependency(\.axClient) var axClient
-        return axClient.isProcessTrusted()
-      },
-      request: {
-        @Dependency(\.axClient) var axClient
-        let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
-        _ = axClient.isProcessTrustedWithOptions(options)
-      },
-      openSystemSettings: {
-        guard
-          let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
-        else { return }
-        @Dependency(\.nsWorkspaceClient) var nsWorkspaceClient
-        _ = nsWorkspaceClient.open(url)
-      },
-    )
-  }
+  static let liveValue = Self(
+    isGranted: {
+      @Dependency(\.axClient) var axClient
+      return axClient.isProcessTrusted()
+    },
+    request: {
+      @Dependency(\.axClient) var axClient
+      let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
+      _ = axClient.isProcessTrustedWithOptions(options)
+    },
+    openSystemSettings: {
+      guard
+        let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+      else { return }
+      @Dependency(\.nsWorkspaceClient) var nsWorkspaceClient
+      _ = nsWorkspaceClient.open(url)
+    },
+  )
 
-  static var testValue: Self {
-    Self()
-  }
+  static let testValue = Self()
 }
 
 nonisolated extension DependencyValues {

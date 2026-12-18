@@ -13,7 +13,7 @@ nonisolated struct HotkeyClient: Sendable {
   /// Magic tag placed on synthetic `CGEvent`s posted by `DialogNavigationClient` so this tap lets them through.
   static let syntheticEventTag: Int64 = 0x4450_4C55_5301
 
-  var events: @Sendable () -> AsyncStream<Void> = { .init { $0.finish() } }
+  var events: @Sendable () -> AsyncStream<Void> = { AsyncStream { $0.finish() } }
   var setArmed: @Sendable (_ isArmed: Bool) -> Void
 }
 
@@ -23,78 +23,74 @@ nonisolated extension HotkeyClient: DependencyKey {
 
   // MARK: Internal
 
-  static var liveValue: Self {
-    Self(
-      events: {
-        AsyncStream { continuation in
-          let setupTask = Task {
+  static let liveValue = Self(
+    events: {
+      AsyncStream { continuation in
+        let setupTask = Task {
+          @Dependency(\.eventTapManagerClient) var eventTapManagerClient
+
+          await eventTapManagerClient.add(
+            id: Self.tapID,
+            events: [.keyDown],
+            place: .headInsertEventTap,
+          ) { type, event in
+            guard type == .keyDown else { return event }
+
+            // Never intercept synthetic events posted by DialogsPlus itself.
+            if event.getIntegerValueField(.eventSourceUserData) == Self.syntheticEventTag {
+              return event
+            }
+
+            let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
+            guard keyCode == Int64(kVK_ANSI_G) else {
+              return event
+            }
+
+            let relevantFlags: CGEventFlags = [.maskCommand, .maskShift, .maskControl, .maskAlternate]
+            guard event.flags.intersection(relevantFlags) == [.maskCommand, .maskShift] else {
+              return event
+            }
+
+            let isArmed = Self.armedLock.withLock { $0 }
+            Self.logger
+              .info(
+                "⇧⌘G pressed (armed=\(isArmed, privacy: .public), autorepeat=\(event.getIntegerValueField(.keyboardEventAutorepeat)))"
+              )
+            guard isArmed else {
+              return event
+            }
+
+            if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
+              continuation.yield(())
+            }
+            return nil
+          }
+
+          Self.logger.info("Global ⇧⌘G event tap registered via RBKit EventTapManager")
+        }
+
+        continuation.onTermination = { _ in
+          setupTask.cancel()
+          Task {
             @Dependency(\.eventTapManagerClient) var eventTapManagerClient
-
-            await eventTapManagerClient.add(
-              id: tapID,
-              events: [.keyDown],
-              place: .headInsertEventTap,
-            ) { type, event in
-              guard type == .keyDown else { return event }
-
-              // Never intercept synthetic events posted by DialogsPlus itself.
-              if event.getIntegerValueField(.eventSourceUserData) == Self.syntheticEventTag {
-                return event
-              }
-
-              let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
-              guard keyCode == Int64(kVK_ANSI_G) else {
-                return event
-              }
-
-              let relevantFlags: CGEventFlags = [.maskCommand, .maskShift, .maskControl, .maskAlternate]
-              guard event.flags.intersection(relevantFlags) == [.maskCommand, .maskShift] else {
-                return event
-              }
-
-              let isArmed = armedLock.withLock { $0 }
-              logger
-                .info(
-                  "⇧⌘G pressed (armed=\(isArmed, privacy: .public), autorepeat=\(event.getIntegerValueField(.keyboardEventAutorepeat)))"
-                )
-              guard isArmed else {
-                return event
-              }
-
-              if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
-                continuation.yield(())
-              }
-              return nil
-            }
-
-            logger.info("Global ⇧⌘G event tap registered via RBKit EventTapManager")
-          }
-
-          continuation.onTermination = { _ in
-            setupTask.cancel()
-            Task {
-              @Dependency(\.eventTapManagerClient) var eventTapManagerClient
-              await eventTapManagerClient.remove(id: tapID)
-            }
+            await eventTapManagerClient.remove(id: Self.tapID)
           }
         }
-      },
-      setArmed: { isArmed in
-        let previous = armedLock.withLock { current in
-          let old = current
-          current = isArmed
-          return old
-        }
-        if previous != isArmed {
-          logger.info("⇧⌘G tap armed=\(isArmed, privacy: .public)")
-        }
-      },
-    )
-  }
+      }
+    },
+    setArmed: { isArmed in
+      let previous = Self.armedLock.withLock { current in
+        let old = current
+        current = isArmed
+        return old
+      }
+      if previous != isArmed {
+        Self.logger.info("⇧⌘G tap armed=\(isArmed, privacy: .public)")
+      }
+    },
+  )
 
-  static var testValue: Self {
-    Self()
-  }
+  static let testValue = Self()
 
   // MARK: Private
 

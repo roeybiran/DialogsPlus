@@ -17,23 +17,19 @@ nonisolated struct DialogNavigationClient: Sendable {
 // MARK: DependencyKey
 
 nonisolated extension DialogNavigationClient: DependencyKey {
-  static var liveValue: Self {
-    Self(
-      navigate: { dialog, path in
-        await LiveDialogNavigator.shared.navigate(dialog: dialog, to: path)
-      },
-      reactivateApp: { pid in
-        @Dependency(\.nsRunningApplicationClient) var nsRunningApplicationClient
-        guard let app = nsRunningApplicationClient.initWithPID(pid) else { return }
-        NSApp.yieldActivation(to: app)
-        _ = nsRunningApplicationClient.activate(app, .activateIgnoringOtherApps)
-      },
-    )
-  }
+  static let liveValue = Self(
+    navigate: { dialog, path in
+      await LiveDialogNavigator.shared.navigate(dialog: dialog, to: path)
+    },
+    reactivateApp: { pid in
+      @Dependency(\.nsRunningApplicationClient) var nsRunningApplicationClient
+      guard let app = nsRunningApplicationClient.initWithPID(pid) else { return }
+      NSApp.yieldActivation(to: app)
+      _ = nsRunningApplicationClient.activate(app, .activateIgnoringOtherApps)
+    },
+  )
 
-  static var testValue: Self {
-    Self()
-  }
+  static let testValue = Self()
 }
 
 nonisolated extension DependencyValues {
@@ -59,16 +55,16 @@ private final class LiveDialogNavigator {
 
     NSApp.yieldActivation(to: app)
     _ = nsRunningApplicationClient.activate(app, .activateIgnoringOtherApps)
-    try? await clock.sleep(for: .milliseconds(70))
+    try? await continuousClock.sleep(for: .milliseconds(70))
 
     let savedPasteboardItems = snapshotPasteboard()
     pasteboard.clearContents()
     _ = pasteboard.setString(path, .string)
-    try? await clock.sleep(for: .milliseconds(25))
+    try? await continuousClock.sleep(for: .milliseconds(25))
 
     postKeyCombo(keyCode: CGKeyCode(kVK_ANSI_V), flags: [.maskCommand])
 
-    try? await clock.sleep(for: .milliseconds(150))
+    try? await continuousClock.sleep(for: .milliseconds(150))
     restorePasteboard(savedPasteboardItems)
 
     Self.logger.info("Pasted folder path into \(dialog.appName, privacy: .public) dialog: \(path, privacy: .private)")
@@ -79,7 +75,7 @@ private final class LiveDialogNavigator {
   private static let logger = Logger(subsystem: "DialogsPlus", category: "Navigation")
 
   @Dependency(\.cgEventClient) private var cgEventClient
-  @Dependency(\.continuousClock) private var clock
+  @Dependency(\.continuousClock) private var continuousClock
   @Dependency(\.nsRunningApplicationClient) private var nsRunningApplicationClient
   @Dependency(\.pasteboard) private var pasteboard
 

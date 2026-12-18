@@ -18,23 +18,19 @@ struct ActiveDialog: Equatable, Sendable {
 
 @DependencyClient
 nonisolated struct DialogDetectionClient: Sendable {
-  var activeDialogs: @MainActor @Sendable () -> AsyncStream<ActiveDialog?> = { .init { $0.finish() } }
+  var activeDialogs: @MainActor @Sendable () -> AsyncStream<ActiveDialog?> = { AsyncStream { $0.finish() } }
   var refresh: @MainActor @Sendable () -> ActiveDialog? = { nil }
 }
 
 // MARK: DependencyKey
 
 nonisolated extension DialogDetectionClient: DependencyKey {
-  static var liveValue: Self {
-    Self(
-      activeDialogs: { LiveDialogDetector.shared.stream() },
-      refresh: { LiveDialogDetector.shared.refresh() },
-    )
-  }
+  static let liveValue = Self(
+    activeDialogs: { LiveDialogDetector.shared.stream() },
+    refresh: { LiveDialogDetector.shared.refresh() },
+  )
 
-  static var testValue: Self {
-    Self()
-  }
+  static let testValue = Self()
 }
 
 nonisolated extension DependencyValues {

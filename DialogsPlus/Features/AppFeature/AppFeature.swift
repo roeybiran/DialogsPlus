@@ -68,8 +68,8 @@ struct AppFeature {
           .run { [accessibilityPermissionClient] _ in
             accessibilityPermissionClient.request()
           },
-          .run { [accessibilityPermissionClient, clock] send in
-            for await _ in clock.timer(interval: .seconds(1)) {
+          .run { [accessibilityPermissionClient, continuousClock] send in
+            for await _ in continuousClock.timer(interval: .seconds(1)) {
               if accessibilityPermissionClient.isGranted() {
                 await send(.permissionGranted)
                 return
@@ -166,7 +166,7 @@ struct AppFeature {
   }
 
   @Dependency(\.accessibilityPermissionClient) private var accessibilityPermissionClient
-  @Dependency(\.continuousClock) private var clock
+  @Dependency(\.continuousClock) private var continuousClock
   @Dependency(\.dialogDetectionClient) private var dialogDetectionClient
   @Dependency(\.dialogNavigationClient) private var dialogNavigationClient
   @Dependency(\.hotkeyClient) private var hotkeyClient
@@ -218,8 +218,8 @@ struct AppFeature {
     }
 
     let targetFrame = newDialog.frame
-    return .run { [clock] send in
-      try await clock.sleep(for: Self.buttonPositionCoalesceInterval)
+    return .run { [continuousClock] send in
+      try await continuousClock.sleep(for: Self.buttonPositionCoalesceInterval)
       await send(.floatingButtonPositionCoalesced(targetFrame))
     }
     .cancellable(id: CancelID.buttonPositionCoalesce, cancelInFlight: true)

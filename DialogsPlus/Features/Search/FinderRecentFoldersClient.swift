@@ -14,47 +14,43 @@ nonisolated struct FinderRecentFoldersClient: Sendable {
 
 nonisolated extension FinderRecentFoldersClient: DependencyKey {
 
-  static var liveValue: Self {
-    Self(
-      recentFolders: {
-        let finderBundleID = "com.apple.finder" as CFString
-        CFPreferencesAppSynchronize(finderBundleID)
+  static let liveValue = Self(
+    recentFolders: {
+      let finderBundleID = "com.apple.finder" as CFString
+      CFPreferencesAppSynchronize(finderBundleID)
 
-        let rawBookmarks =
-          (CFPreferencesCopyAppValue("FXRecentFolders" as CFString, finderBundleID) as? [[String: Any]]) ?? []
-        let bookmarks: [(name: String?, data: Data)] = rawBookmarks.compactMap { entry in
-          guard let data = entry["file-bookmark"] as? Data else { return nil }
-          return (name: entry["name"] as? String, data: data)
-        }
-
-        let historyPaths =
-          (CFPreferencesCopyAppValue("GoToFieldHistory" as CFString, finderBundleID) as? [String]) ?? []
-
-        let fileManager = FileManager.default
-        return FinderRecentFoldersParser.parse(
-          bookmarks: bookmarks,
-          historyPaths: historyPaths,
-          resolveBookmark: { data in
-            var isStale = false
-            return try? URL(
-              resolvingBookmarkData: data,
-              options: [.withoutUI, .withoutMounting],
-              relativeTo: nil,
-              bookmarkDataIsStale: &isStale,
-            ).path
-          },
-          isDirectory: { path in
-            var isDir: ObjCBool = false
-            return fileManager.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue
-          },
-        )
+      let rawBookmarks =
+        (CFPreferencesCopyAppValue("FXRecentFolders" as CFString, finderBundleID) as? [[String: Any]]) ?? []
+      let bookmarks: [(name: String?, data: Data)] = rawBookmarks.compactMap { entry in
+        guard let data = entry["file-bookmark"] as? Data else { return nil }
+        return (name: entry["name"] as? String, data: data)
       }
-    )
-  }
 
-  static var testValue: Self {
-    Self()
-  }
+      let historyPaths =
+        (CFPreferencesCopyAppValue("GoToFieldHistory" as CFString, finderBundleID) as? [String]) ?? []
+
+      let fileManager = FileManager.default
+      return FinderRecentFoldersParser.parse(
+        bookmarks: bookmarks,
+        historyPaths: historyPaths,
+        resolveBookmark: { data in
+          var isStale = false
+          return try? URL(
+            resolvingBookmarkData: data,
+            options: [.withoutUI, .withoutMounting],
+            relativeTo: nil,
+            bookmarkDataIsStale: &isStale,
+          ).path
+        },
+        isDirectory: { path in
+          var isDir: ObjCBool = false
+          return fileManager.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue
+        },
+      )
+    }
+  )
+
+  static let testValue = Self()
 }
 
 nonisolated extension DependencyValues {

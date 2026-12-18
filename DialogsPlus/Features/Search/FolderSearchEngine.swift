@@ -14,43 +14,39 @@ struct FolderSearchUpdate: Equatable, Sendable {
 @DependencyClient
 nonisolated struct FolderSearchClient: Sendable {
   var search: @MainActor @Sendable (_ query: String) -> AsyncStream<FolderSearchUpdate> = { _ in
-    .init { $0.finish() }
+    AsyncStream { $0.finish() }
   }
 }
 
 // MARK: DependencyKey
 
 nonisolated extension FolderSearchClient: DependencyKey {
-  static var liveValue: Self {
-    Self(
-      search: { rawQuery in
-        let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+  static let liveValue = Self(
+    search: { rawQuery in
+      let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        if DirectPathResolver.isDirectPathQuery(trimmed) {
-          return AsyncStream { continuation in
-            let resolved = DirectPathResolver.resolve(query: trimmed)
-            continuation.yield(FolderSearchUpdate(results: resolved, isFinished: true))
-            continuation.finish()
-          }
-        }
-
+      if DirectPathResolver.isDirectPathQuery(trimmed) {
         return AsyncStream { continuation in
-          let session = LiveSpotlightSearchSession(queryText: trimmed, continuation: continuation)
-          session.start()
+          let resolved = DirectPathResolver.resolve(query: trimmed)
+          continuation.yield(FolderSearchUpdate(results: resolved, isFinished: true))
+          continuation.finish()
+        }
+      }
 
-          continuation.onTermination = { _ in
-            Task { @MainActor in
-              session.stop()
-            }
+      return AsyncStream { continuation in
+        let session = LiveSpotlightSearchSession(queryText: trimmed, continuation: continuation)
+        session.start()
+
+        continuation.onTermination = { _ in
+          Task { @MainActor in
+            session.stop()
           }
         }
       }
-    )
-  }
+    }
+  )
 
-  static var testValue: Self {
-    Self()
-  }
+  static let testValue = Self()
 }
 
 nonisolated extension DependencyValues {
