@@ -8,6 +8,7 @@ struct FolderPalette {
 
   enum Scope: String, CaseIterable, Equatable, Sendable {
     case recents = "Recents"
+    case finder = "Finder"
     case search = "Search"
   }
 
@@ -15,6 +16,7 @@ struct FolderPalette {
   struct State: Equatable {
     let dialog: ActiveDialog
     var finderRecentFolders = [FolderSearchResult]()
+    var finderWindowFolders = [FolderSearchResult]()
     var isSearching = false
     var query = ""
     var results: IdentifiedArrayOf<FolderSearchResult> = []
@@ -33,8 +35,10 @@ struct FolderPalette {
 
   enum Action {
     case clearQueryButtonTapped
+    case cycleScope(Int)
     case delegate(Delegate)
     case escapeKeyPressed
+    case finderWindowsLoaded([FolderSearchResult])
     case moveSelection(Int)
     case onAppear
     case queryChanged(String)
@@ -59,14 +63,31 @@ struct FolderPalette {
         state.selectedIndex = 0
         return runSearch(query: "", state: &state)
 
+      case .cycleScope(let delta):
+        let scopes = Scope.allCases
+        guard let currentIndex = scopes.firstIndex(of: state.selectedScope) else { return .none }
+        let nextIndex = (currentIndex + delta + scopes.count) % scopes.count
+        return .send(.scopeSelected(scopes[nextIndex]))
+
       case .delegate:
         return .none
 
       case .escapeKeyPressed:
         return .merge(
           .cancel(id: CancelID.search),
+          .cancel(id: CancelID.finderWindows),
           .send(.delegate(.dismissed(reactivateTarget: true))),
         )
+
+      case .finderWindowsLoaded(let folders):
+        state.finderWindowFolders = folders
+        guard state.selectedScope == .finder else { return .none }
+        state.isSearching = false
+        state.results = IdentifiedArray(uniqueElements: folders)
+        if state.selectedIndex >= state.results.count {
+          state.selectedIndex = 0
+        }
+        return .none
 
       case .moveSelection(let delta):
         guard !state.results.isEmpty else {
@@ -91,6 +112,7 @@ struct FolderPalette {
       case .resultRowTapped(let result):
         return .merge(
           .cancel(id: CancelID.search),
+          .cancel(id: CancelID.finderWindows),
           .send(.delegate(.selectedFolder(state.dialog, result.path))),
         )
 
@@ -98,6 +120,7 @@ struct FolderPalette {
         guard let selected = state.selectedResult else { return .none }
         return .merge(
           .cancel(id: CancelID.search),
+          .cancel(id: CancelID.finderWindows),
           .send(.delegate(.selectedFolder(state.dialog, selected.path))),
         )
 
@@ -110,15 +133,37 @@ struct FolderPalette {
           state.query = ""
           state.isSearching = false
           state.results = IdentifiedArray(uniqueElements: state.finderRecentFolders)
-          return .cancel(id: CancelID.search)
+          return .merge(
+            .cancel(id: CancelID.search),
+            .cancel(id: CancelID.finderWindows),
+          )
+
+        case .finder:
+          state.query = ""
+          state.isSearching = true
+          state.results = IdentifiedArray(uniqueElements: state.finderWindowFolders)
+          return .merge(
+            .cancel(id: CancelID.search),
+            .run { [finderWindowsClient] send in
+              let folders = await finderWindowsClient.openFolders()
+              await send(.finderWindowsLoaded(folders))
+            }
+            .cancellable(id: CancelID.finderWindows, cancelInFlight: true),
+          )
 
         case .search:
           if state.isSearchActive {
-            return runSearch(query: state.query, state: &state)
+            return .merge(
+              .cancel(id: CancelID.finderWindows),
+              runSearch(query: state.query, state: &state),
+            )
           }
           state.isSearching = false
           state.results = []
-          return .cancel(id: CancelID.search)
+          return .merge(
+            .cancel(id: CancelID.search),
+            .cancel(id: CancelID.finderWindows),
+          )
         }
 
       case .searchResultsUpdated(let update):
@@ -143,11 +188,13 @@ struct FolderPalette {
   // MARK: Private
 
   private nonisolated enum CancelID: Hashable {
+    case finderWindows
     case search
   }
 
-  @Dependency(\.continuousClock) private var clock
+  @Dependency(\.continuousClock) private var continuousClock
   @Dependency(\.finderRecentFoldersClient) private var finderRecentFoldersClient
+  @Dependency(\.finderWindowsClient) private var finderWindowsClient
   @Dependency(\.folderSearchClient) private var folderSearchClient
 
   private func runSearch(query: String, state: inout State) -> Effect<Action> {
@@ -172,9 +219,9 @@ struct FolderPalette {
       }
     }
 
-    return .run { [clock, folderSearchClient] send in
+    return .run { [continuousClock, folderSearchClient] send in
       if !isDirectPath {
-        try await clock.sleep(for: .milliseconds(90))
+        try await continuousClock.sleep(for: .milliseconds(90))
       }
       for await update in await folderSearchClient.search(query) {
         await send(.searchResultsUpdated(update))

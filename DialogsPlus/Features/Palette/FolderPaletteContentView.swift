@@ -8,8 +8,9 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDa
 
   // MARK: Lifecycle
 
-  init(store: StoreOf<FolderPalette>) {
+  init(store: StoreOf<FolderPalette>, popUpButton: NSPopUpButton? = nil) {
     self.store = store
+    self.popUpButton = popUpButton
     super.init(frame: NSRect(origin: .zero, size: Self.preferredSize))
     wantsLayer = true
 
@@ -36,6 +37,18 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDa
 
   func focusSearchField() {
     window?.makeFirstResponder(searchField)
+  }
+
+  @objc
+  func selectNextScope(_: Any?) {
+    store.send(.cycleScope(1))
+    focusSearchField()
+  }
+
+  @objc
+  func selectPreviousScope(_: Any?) {
+    store.send(.cycleScope(-1))
+    focusSearchField()
   }
 
   func controlTextDidChange(_: Notification) {
@@ -108,6 +121,7 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDa
   @Dependency(\.nsWorkspaceClient) private var nsWorkspaceClient
 
   private let store: StoreOf<FolderPalette>
+  private let popUpButton: NSPopUpButton?
 
   private let searchIconView = NSImageView()
   private let searchField = NSTextField()
@@ -116,6 +130,7 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDa
   private let topDivider = NSBox()
   private let bottomDivider = NSBox()
   private let recentsScopeButton = ScopePillButton(title: FolderPalette.Scope.recents.rawValue)
+  private let finderScopeButton = ScopePillButton(title: FolderPalette.Scope.finder.rawValue)
   private let searchScopeButton = ScopePillButton(title: FolderPalette.Scope.search.rawValue)
   private let scrollView = NSScrollView()
   private let tableView = NSTableView()
@@ -177,7 +192,7 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDa
     let container = NSView()
 
     searchIconView.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: "Search")
-    searchIconView.symbolConfiguration = .init(pointSize: 13.5, weight: .medium)
+    searchIconView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 13.5, weight: .medium)
     searchIconView.contentTintColor = .secondaryLabelColor
     searchIconView.translatesAutoresizingMaskIntoConstraints = false
 
@@ -197,7 +212,7 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDa
     spinner.translatesAutoresizingMaskIntoConstraints = false
 
     closeButton.image = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "Close")
-    closeButton.symbolConfiguration = .init(pointSize: 13.5, weight: .regular)
+    closeButton.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 13.5, weight: .regular)
     closeButton.contentTintColor = .secondaryLabelColor
     closeButton.isBordered = false
     closeButton.bezelStyle = .inline
@@ -210,7 +225,7 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDa
       container.addSubview(subview)
     }
 
-    NSLayoutConstraint.activate([
+    var constraints: [NSLayoutConstraint] = [
       searchIconView.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 13),
       searchIconView.centerYAnchor.constraint(equalTo: container.centerYAnchor),
       searchIconView.widthAnchor.constraint(equalToConstant: 16),
@@ -223,11 +238,28 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDa
       spinner.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -6),
       spinner.centerYAnchor.constraint(equalTo: container.centerYAnchor),
 
-      closeButton.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -12),
       closeButton.centerYAnchor.constraint(equalTo: container.centerYAnchor),
       closeButton.widthAnchor.constraint(equalToConstant: 18),
       closeButton.heightAnchor.constraint(equalToConstant: 18),
-    ])
+    ]
+
+    if let popUpButton {
+      popUpButton.removeFromSuperview()
+      popUpButton.isBordered = false
+      popUpButton.translatesAutoresizingMaskIntoConstraints = false
+      container.addSubview(popUpButton)
+      constraints.append(contentsOf: [
+        closeButton.trailingAnchor.constraint(equalTo: popUpButton.leadingAnchor, constant: -4),
+        popUpButton.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -8),
+        popUpButton.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+      ])
+    } else {
+      constraints.append(
+        closeButton.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -12)
+      )
+    }
+
+    NSLayoutConstraint.activate(constraints)
 
     return container
   }
@@ -239,11 +271,16 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDa
     recentsScopeButton.action = #selector(recentsScopeClicked)
     recentsScopeButton.translatesAutoresizingMaskIntoConstraints = false
 
+    finderScopeButton.target = self
+    finderScopeButton.action = #selector(finderScopeClicked)
+    finderScopeButton.translatesAutoresizingMaskIntoConstraints = false
+
     searchScopeButton.target = self
     searchScopeButton.action = #selector(searchScopeClicked)
     searchScopeButton.translatesAutoresizingMaskIntoConstraints = false
 
     container.addSubview(recentsScopeButton)
+    container.addSubview(finderScopeButton)
     container.addSubview(searchScopeButton)
 
     NSLayoutConstraint.activate([
@@ -251,7 +288,11 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDa
       recentsScopeButton.centerYAnchor.constraint(equalTo: container.centerYAnchor),
       recentsScopeButton.heightAnchor.constraint(equalToConstant: 21),
 
-      searchScopeButton.leadingAnchor.constraint(equalTo: recentsScopeButton.trailingAnchor, constant: 4),
+      finderScopeButton.leadingAnchor.constraint(equalTo: recentsScopeButton.trailingAnchor, constant: 4),
+      finderScopeButton.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+      finderScopeButton.heightAnchor.constraint(equalToConstant: 21),
+
+      searchScopeButton.leadingAnchor.constraint(equalTo: finderScopeButton.trailingAnchor, constant: 4),
       searchScopeButton.centerYAnchor.constraint(equalTo: container.centerYAnchor),
       searchScopeButton.heightAnchor.constraint(equalToConstant: 21),
     ])
@@ -266,6 +307,7 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDa
   private func updateAdaptiveColors() {
     effectiveAppearance.performAsCurrentDrawingAppearance {
       recentsScopeButton.updateAppearance()
+      finderScopeButton.updateAppearance()
       searchScopeButton.updateAppearance()
     }
   }
@@ -313,6 +355,7 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDa
     }
 
     recentsScopeButton.isSelectedScope = store.selectedScope == .recents
+    finderScopeButton.isSelectedScope = store.selectedScope == .finder
     searchScopeButton.isSelectedScope = store.selectedScope == .search
 
     let newResults = Array(store.results)
@@ -329,11 +372,13 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDa
       scrollView.isHidden = true
       emptyLabel.isHidden = false
       if store.isSearching {
-        emptyLabel.stringValue = "Searching…"
+        emptyLabel.stringValue = store.selectedScope == .finder ? "Loading Finder windows…" : "Searching…"
       } else {
         switch store.selectedScope {
         case .recents:
           emptyLabel.stringValue = "No recent folders"
+        case .finder:
+          emptyLabel.stringValue = "No open Finder windows"
         case .search:
           emptyLabel.stringValue = store.isSearchActive ? "No matching folders" : "Type to search folders…"
         }
@@ -372,6 +417,11 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDa
   @objc
   private func recentsScopeClicked() {
     store.send(.scopeSelected(.recents))
+  }
+
+  @objc
+  private func finderScopeClicked() {
+    store.send(.scopeSelected(.finder))
   }
 
   @objc

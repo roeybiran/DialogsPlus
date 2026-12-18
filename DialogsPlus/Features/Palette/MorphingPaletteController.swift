@@ -57,14 +57,16 @@ final class MorphingPaletteController: NSObject, NSWindowDelegate {
 
   // MARK: Lifecycle
 
-  init(store: StoreOf<AppFeature>) {
+  init(store: StoreOf<AppFeature>, generalMenuButton: NSPopUpButton? = nil) {
     self.store = store
+    self.generalMenuButton = generalMenuButton
     panel = MorphingPanel(
       contentRect: NSRect(origin: .zero, size: MorphingPalettePositioner.buttonSize),
       styleMask: [.borderless, .nonactivatingPanel],
       backing: .buffered,
       defer: false,
     )
+    panel.generalMenu = generalMenuButton?.menu
     dimmerPanel = DimmerPanel(
       contentRect: .zero,
       styleMask: [.borderless, .nonactivatingPanel],
@@ -193,6 +195,7 @@ final class MorphingPaletteController: NSObject, NSWindowDelegate {
   private static let expandedCornerRadius: CGFloat = 12
 
   private let store: StoreOf<AppFeature>
+  private let generalMenuButton: NSPopUpButton?
   private let panel: MorphingPanel
   private let dimmerPanel: DimmerPanel
   private let backdropView: BorderedVisualEffectView
@@ -224,7 +227,7 @@ final class MorphingPaletteController: NSObject, NSWindowDelegate {
 
     paletteContentView?.removeFromSuperview()
     paletteContentView = nil
-    let contentView = FolderPaletteContentView(store: paletteStore)
+    let contentView = FolderPaletteContentView(store: paletteStore, popUpButton: generalMenuButton)
     let targetFrame = MorphingPalettePositioner.expandedFrame(
       forDialogAppKitRect: dialogRect,
       in: visibleFrame,
@@ -238,29 +241,37 @@ final class MorphingPaletteController: NSObject, NSWindowDelegate {
     panel.makeKeyAndOrderFront(nil)
     installOutsideClickMonitor()
 
+    // Mount content at its final size anchored to the top-right inside the clipping backdrop
+    // so it fades in smoothly *during* the morph and is immediately interactive when the frame lands.
+    let initialBounds = backdropView.bounds
+    contentView.frame = NSRect(
+      x: initialBounds.maxX - targetFrame.width,
+      y: initialBounds.maxY - targetFrame.height,
+      width: targetFrame.width,
+      height: targetFrame.height,
+    )
+    contentView.autoresizingMask = [.minXMargin, .minYMargin]
+    contentView.alphaValue = 0
+    backdropView.addSubview(contentView)
+    paletteContentView = contentView
+    contentView.focusSearchField()
+
     dimmerPanel.setFrame(dialogRect, display: true)
     dimmerPanel.alphaValue = 0
     dimmerPanel.order(.below, relativeTo: panel.windowNumber)
+
     NSAnimationContext.runAnimationGroup { context in
-      context.duration = 0.15
+      context.duration = 0.14
       context.timingFunction = MorphingPanel.easeOutTiming
       dimmerPanel.animator().alphaValue = 1
+      contentView.animator().alphaValue = 1
     }
 
-    panel.animateFrame(targetFrame, duration: 0.15) { [weak self] in
+    panel.animateFrame(targetFrame, duration: 0.14) { [weak self] in
       guard let self, animationGeneration == generation, activePaletteStore != nil else { return }
       contentView.frame = backdropView.bounds
       contentView.autoresizingMask = [.width, .height]
-      contentView.alphaValue = 0
-      backdropView.addSubview(contentView)
-      paletteContentView = contentView
-      contentView.focusSearchField()
-
-      NSAnimationContext.runAnimationGroup { context in
-        context.duration = 0.08
-        context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        contentView.animator().alphaValue = 1
-      }
+      contentView.alphaValue = 1
     }
   }
 
@@ -327,13 +338,13 @@ private final class TriggerButtonView: NSView {
     toolTip = "Go to Folder (⇧⌘G)"
 
     folderIconView.image = NSImage(systemSymbolName: "folder.fill", accessibilityDescription: "Go to Folder")
-    folderIconView.symbolConfiguration = .init(pointSize: 13.5, weight: .semibold)
+    folderIconView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 13.5, weight: .semibold)
     folderIconView.contentTintColor = .controlAccentColor
     folderIconView.translatesAutoresizingMaskIntoConstraints = false
 
     badgeIconView.image = NSImage(systemSymbolName: "plus.circle.fill", accessibilityDescription: nil)
-    badgeIconView.symbolConfiguration = .init(pointSize: 8.5, weight: .bold)
-      .applying(.init(paletteColors: [.white, .controlAccentColor]))
+    badgeIconView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 8.5, weight: .bold)
+      .applying(NSImage.SymbolConfiguration(paletteColors: [.white, .controlAccentColor]))
     badgeIconView.translatesAutoresizingMaskIntoConstraints = false
 
     addSubview(folderIconView)
@@ -452,6 +463,7 @@ private final class DimmerView: NSView {
 private final class MorphingPanel: NSPanel {
   static let easeOutTiming = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
 
+  weak var generalMenu: NSMenu?
   var allowBecomingKey = false
 
   override var canBecomeKey: Bool {
@@ -460,6 +472,25 @@ private final class MorphingPanel: NSPanel {
 
   override var canBecomeMain: Bool {
     false
+  }
+
+  override func sendEvent(_ event: NSEvent) {
+    if
+      event.type == .keyDown,
+      event.keyCode == 48,
+      event.modifierFlags.contains(.control),
+      generalMenu?.performKeyEquivalent(with: event) == true
+    {
+      return
+    }
+    super.sendEvent(event)
+  }
+
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    if generalMenu?.performKeyEquivalent(with: event) == true {
+      return true
+    }
+    return super.performKeyEquivalent(with: event)
   }
 
   override func animationResizeTime(_: NSRect) -> TimeInterval {

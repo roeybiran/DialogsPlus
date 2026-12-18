@@ -16,9 +16,17 @@ final class AppDelegate: RBMenuBarAppDelegate<EmptyView, EmptyView> {
       permissions: [
         .accessibility(reason: "Detect and navigate Open and Save dialogs in other apps.")
       ],
+      menuItems: makeGeneralMenuItems(),
       websiteURL: websiteURL,
       helpURL: websiteURL,
-      onboarding: .init(),
+      acknowledgements: [
+        Acknowledgement(name: "Sparkle", url: URL(string: "https://github.com/sparkle-project/Sparkle")!),
+        Acknowledgement(
+          name: "The Composable Architecture",
+          url: URL(string: "https://github.com/pointfreeco/swift-composable-architecture")!,
+        ),
+      ],
+      onboarding: RBMenuBarAppConfig<EmptyView, EmptyView>.Onboarding(),
       showsPreferredScreenSetting: false,
       showsInputSourceSetting: true,
     )
@@ -27,7 +35,7 @@ final class AppDelegate: RBMenuBarAppDelegate<EmptyView, EmptyView> {
   override func applicationDidFinishLaunching(_ notification: Notification) {
     super.applicationDidFinishLaunching(notification)
 
-    paletteController = MorphingPaletteController(store: store)
+    paletteController = MorphingPaletteController(store: store, generalMenuButton: generalMenuButton)
 
     observationToken = observe { [weak self] in
       guard let self else { return }
@@ -55,4 +63,24 @@ final class AppDelegate: RBMenuBarAppDelegate<EmptyView, EmptyView> {
 
   private var paletteController: MorphingPaletteController?
   private var observationToken: ObserveToken?
+
+  private func makeGeneralMenuItems() -> [NSMenuItem] {
+    let nextTab = NSMenuItem(
+      title: "Next Tab",
+      action: #selector(FolderPaletteContentView.selectNextScope(_:)),
+      keyEquivalent: "\t",
+    )
+    nextTab.keyEquivalentModifierMask = [.control]
+    nextTab.allowsKeyEquivalentWhenHidden = true
+
+    let previousTab = NSMenuItem(
+      title: "Previous Tab",
+      action: #selector(FolderPaletteContentView.selectPreviousScope(_:)),
+      keyEquivalent: String(UnicodeScalar(NSBackTabCharacter)!),
+    )
+    previousTab.keyEquivalentModifierMask = [.control, .shift]
+    previousTab.allowsKeyEquivalentWhenHidden = true
+
+    return [nextTab, previousTab]
+  }
 }
