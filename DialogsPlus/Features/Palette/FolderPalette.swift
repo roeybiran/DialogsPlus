@@ -223,7 +223,7 @@ struct FolderPalette {
       if !isDirectPath {
         try await continuousClock.sleep(for: .milliseconds(90))
       }
-      for await update in await folderSearchClient.search(query) {
+      for await update in await folderSearchClient.search(query: query) {
         await send(.searchResultsUpdated(update))
       }
     }

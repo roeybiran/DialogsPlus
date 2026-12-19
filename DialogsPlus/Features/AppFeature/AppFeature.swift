@@ -39,7 +39,7 @@ struct AppFeature {
         state.activeDialog = dialog
         let shouldArm = state.activeDialog != nil || state.palette != nil
         let armEffect = Effect<Action>.run { [hotkeyClient] _ in
-          hotkeyClient.setArmed(shouldArm)
+          hotkeyClient.setArmed(isArmed: shouldArm)
         }
 
         let buttonEffect = syncFloatingButton(
@@ -113,10 +113,10 @@ struct AppFeature {
         state.palette = nil
         let shouldArm = state.activeDialog != nil
         return .run { [dialogNavigationClient, hotkeyClient, inputSourceServiceClient] _ in
-          hotkeyClient.setArmed(shouldArm)
+          hotkeyClient.setArmed(isArmed: shouldArm)
           await inputSourceServiceClient.restorePreviousSource()
           if reactivateTarget, let pid {
-            await dialogNavigationClient.reactivateApp(pid)
+            await dialogNavigationClient.reactivateApp(pid: pid)
           }
         }
 
@@ -124,9 +124,9 @@ struct AppFeature {
         state.palette = nil
         let shouldArm = state.activeDialog != nil
         return .run { [dialogNavigationClient, hotkeyClient, inputSourceServiceClient] _ in
-          hotkeyClient.setArmed(shouldArm)
+          hotkeyClient.setArmed(isArmed: shouldArm)
           await inputSourceServiceClient.restorePreviousSource()
-          await dialogNavigationClient.navigate(dialog, path)
+          await dialogNavigationClient.navigate(dialog: dialog, path: path)
         }
 
       case .palette:
@@ -137,7 +137,7 @@ struct AppFeature {
         state.palette = nil
         let shouldArm = state.activeDialog != nil
         return .run { [hotkeyClient, inputSourceServiceClient] _ in
-          hotkeyClient.setArmed(shouldArm)
+          hotkeyClient.setArmed(isArmed: shouldArm)
           await inputSourceServiceClient.restorePreviousSource()
         }
 
@@ -177,9 +177,9 @@ struct AppFeature {
       state.palette = nil
       let shouldArm = state.activeDialog != nil
       return .run { [dialogNavigationClient, hotkeyClient, inputSourceServiceClient] _ in
-        hotkeyClient.setArmed(shouldArm)
+        hotkeyClient.setArmed(isArmed: shouldArm)
         await inputSourceServiceClient.restorePreviousSource()
-        await dialogNavigationClient.reactivateApp(openDialog.pid)
+        await dialogNavigationClient.reactivateApp(pid: openDialog.pid)
       }
     }
 
@@ -192,7 +192,7 @@ struct AppFeature {
     }
     state.palette = FolderPalette.State(dialog: dialog)
     return .run { [hotkeyClient, inputSourceServiceClient] _ in
-      hotkeyClient.setArmed(true)
+      hotkeyClient.setArmed(isArmed: true)
       await inputSourceServiceClient.activatePreferredSource()
     }
   }

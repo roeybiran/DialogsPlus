@@ -31,7 +31,7 @@ nonisolated extension AccessibilityPermissionClient: DependencyKey {
         let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
       else { return }
       @Dependency(\.nsWorkspaceClient) var nsWorkspaceClient
-      _ = nsWorkspaceClient.open(url)
+      _ = nsWorkspaceClient.open(url: url)
     },
   )
 
