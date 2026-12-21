@@ -22,7 +22,7 @@
       "kind": "remote",
       "repository": "https://github.com/roeybiran/RBKit",
       "version": {
-        "up-to-next-major-version": "0.1.0",
+        "up-to-next-major-version": "0.10.1",
       },
     },
   ],

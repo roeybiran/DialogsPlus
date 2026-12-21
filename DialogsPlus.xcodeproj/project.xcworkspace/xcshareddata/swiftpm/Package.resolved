@@ -15,8 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/roeybiran/RBKit",
       "state" : {
-        "revision" : "a18c8696f4a5f7f378586e8dfe6b24af9fb50374",
-        "version" : "0.8.1"
+        "revision" : "9e8aeda7168adcecf4c7d3b19f211a4707d37867",
+        "version" : "0.10.1"
       }
     },
     {

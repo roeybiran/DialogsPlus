@@ -58,8 +58,8 @@ private final class LiveDialogNavigator {
     try? await continuousClock.sleep(for: .milliseconds(70))
 
     let savedPasteboardItems = snapshotPasteboard()
-    pasteboard.clearContents()
-    _ = pasteboard.setString(path, .string)
+    nsPasteboardClient.clearContents()
+    _ = nsPasteboardClient.setString(path, .string)
     try? await continuousClock.sleep(for: .milliseconds(25))
 
     postKeyCombo(keyCode: CGKeyCode(kVK_ANSI_V), flags: [.maskCommand])
@@ -76,8 +76,8 @@ private final class LiveDialogNavigator {
 
   @Dependency(\.cgEventClient) private var cgEventClient
   @Dependency(\.continuousClock) private var continuousClock
+  @Dependency(\.nsPasteboardClient) private var nsPasteboardClient
   @Dependency(\.nsRunningApplicationClient) private var nsRunningApplicationClient
-  @Dependency(\.pasteboard) private var pasteboard
 
   private func postKeyCombo(keyCode: CGKeyCode, flags: CGEventFlags) {
     let source = CGEventSource(stateID: .hidSystemState)
@@ -111,7 +111,7 @@ private final class LiveDialogNavigator {
   }
 
   private func restorePasteboard(_ snapshot: [[NSPasteboard.PasteboardType: Data]]) {
-    pasteboard.clearContents()
+    nsPasteboardClient.clearContents()
     guard !snapshot.isEmpty else { return }
 
     let items: [NSPasteboardItem] = snapshot.map { dict in
