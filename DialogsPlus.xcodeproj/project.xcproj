@@ -22,8 +22,11 @@
       "kind": "remote",
       "repository": "https://github.com/roeybiran/RBKit",
       "version": {
-        "up-to-next-major-version": "0.10.1",
+        "up-to-next-major-version": "0.10.6",
       },
+    }, {
+      "kind": "local",
+      "path": "Packages/Core",
     },
   ],
   "files": [
@@ -67,6 +70,10 @@
       ],
       "package-product-members": [
         {
+          "package": "Core",
+          "product-name": "Core",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
           "package": "RBKit",
           "product-name": "PermissionsKit",
           "build-phase": { "build-phase": "frameworks" },

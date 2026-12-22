@@ -1,8 +1,7 @@
+import Core
 import Foundation
 import Testing
-@testable import DialogsPlus
 
-@MainActor
 struct FolderSearchTests {
   @Test
   func `ranks exact, prefix, word-boundary, and substring matches in order`() {

@@ -1,8 +1,7 @@
 import ApplicationServices
+import Core
 import Testing
-@testable import DialogsPlus
 
-@MainActor
 struct DialogClassifierTests {
   @Test
   func `classifies native open-panel identifier`() {
