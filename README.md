@@ -24,8 +24,10 @@ In **macOS Monterey (macOS 12)**, Apple finally upgraded `⇧⌘G` (*Go to Folde
 
 ## Development
 
-Requires Xcode 26+ and macOS 15.7+. Enable the lint pre-commit hook once per clone:
+Requires Xcode 26+ and macOS 15.7+. Every build checks linting and formatting, and violations fail it. Xcode asks to trust the `RBLint` plugin the first time.
+
+Fix formatting:
 
 ```sh
-git config core.hooksPath .githooks
+swift package --package-path Packages/Core --allow-writing-to-directory "$PWD" rb-format
 ```

@@ -11,18 +11,15 @@ struct AppFeatureTests {
   @Test
   func `hotkey opens palette when dialog is active and second hotkey dismisses it`() async {
     let dialog = ActiveDialog(pid: 42, appName: "TextEdit", kind: .open, frame: nil)
-    let armedStates = LockIsolated<[Bool]>([])
-    let reactivatedPIDs = LockIsolated<[pid_t]>([])
+    let recent = FolderSearchResult(path: "/Users/roey/Desktop", name: "Desktop")
+    let commands = LockIsolated<[CoreCommand]>([])
     let inputSourceEvents = LockIsolated<[String]>([])
 
     let store = TestStore(initialState: AppFeature.State()) {
       AppFeature()
     } withDependencies: {
-      $0.hotkeyClient.setArmed = { armed in
-        armedStates.withValue { $0.append(armed) }
-      }
-      $0.dialogNavigationClient.reactivateApp = { pid in
-        reactivatedPIDs.withValue { $0.append(pid) }
+      $0.coreServiceClient.performCommand = { command in
+        commands.withValue { $0.append(command) }
       }
       $0.inputSourceServiceClient.activatePreferredSource = {
         inputSourceEvents.withValue { $0.append("activate") }
@@ -32,27 +29,30 @@ struct AppFeatureTests {
       }
     }
 
-    await store.send(.activeDialogChanged(dialog)) {
+    await store.send(.coreSnapshotReceived(CoreSnapshot(activeDialog: dialog, recentFolders: [recent]))) {
       $0.activeDialog = dialog
+      $0.recentFolders = [recent]
     }
-    #expect(armedStates.value == [true])
 
     await store.send(.hotkeyTriggered) {
-      $0.palette = FolderPalette.State(dialog: dialog)
+      $0.palette = FolderPalette.State(dialog: dialog, recentFolders: [recent], finderWindows: [])
     }
 
     await store.send(.hotkeyTriggered) {
       $0.palette = nil
     }
-    #expect(reactivatedPIDs.value == [42])
+    #expect(commands.value == [
+      .refresh,
+      .reactivateApp(pid: 42),
+    ])
     #expect(inputSourceEvents.value == ["activate", "restore"])
   }
 
   @Test
   func `selecting a folder in palette closes it and navigates dialog`() async {
     let dialog = ActiveDialog(pid: 99, appName: "Preview", kind: .save, frame: nil)
-    let folder = FolderSearchResult(path: "/Users/roey/Developer", name: "Developer", lastUsedDate: nil)
-    let navigated = LockIsolated<[(ActiveDialog, String)]>([])
+    let folder = FolderSearchResult(path: "/Users/roey/Developer", name: "Developer")
+    let commands = LockIsolated<[CoreCommand]>([])
 
     var initialState = AppFeature.State(activeDialog: dialog)
     initialState.palette = FolderPalette.State(
@@ -63,11 +63,10 @@ struct AppFeatureTests {
     let store = TestStore(initialState: initialState) {
       AppFeature()
     } withDependencies: {
-      $0.hotkeyClient.setArmed = { _ in }
-      $0.inputSourceServiceClient.restorePreviousSource = { }
-      $0.dialogNavigationClient.navigate = { targetDialog, path in
-        navigated.withValue { $0.append((targetDialog, path)) }
+      $0.coreServiceClient.performCommand = { command in
+        commands.withValue { $0.append(command) }
       }
+      $0.inputSourceServiceClient.restorePreviousSource = { }
     }
 
     await store.send(.palette(.returnKeyPressed))
@@ -75,98 +74,104 @@ struct AppFeatureTests {
       $0.palette = nil
     }
 
-    #expect(navigated.value.count == 1)
-    #expect(navigated.value.first?.0 == dialog)
-    #expect(navigated.value.first?.1 == "/Users/roey/Developer")
+    #expect(commands.value == [
+      .navigate(dialog: dialog, path: "/Users/roey/Developer")
+    ])
   }
 
   @Test
-  func `folder palette debounces spotlight search and navigates selection`() async {
+  func `folder palette debounces search command and applies snapshot results`() async {
     let dialog = ActiveDialog(pid: 7, appName: "TextEdit", kind: .open, frame: nil)
     let clock = TestClock()
     let results = [
-      FolderSearchResult(path: "/Users/roey/Developer", name: "Developer", lastUsedDate: nil),
-      FolderSearchResult(path: "/Users/roey/Desktop", name: "Desktop", lastUsedDate: nil),
+      FolderSearchResult(path: "/Users/roey/Developer", name: "Developer"),
+      FolderSearchResult(path: "/Users/roey/Desktop", name: "Desktop"),
     ]
+    let commands = LockIsolated<[CoreCommand]>([])
 
-    let store = TestStore(initialState: FolderPalette.State(dialog: dialog)) {
-      FolderPalette()
+    var initialState = AppFeature.State(activeDialog: dialog)
+    initialState.palette = FolderPalette.State(dialog: dialog)
+
+    let store = TestStore(initialState: initialState) {
+      AppFeature()
     } withDependencies: {
       $0.continuousClock = clock
-      $0.folderSearchClient.search = { _ in
-        AsyncStream { continuation in
-          continuation.yield(FolderSearchUpdate(results: results, isFinished: true))
-          continuation.finish()
-        }
+      $0.coreServiceClient.performCommand = { command in
+        commands.withValue { $0.append(command) }
       }
     }
 
-    await store.send(.queryChanged("dev")) {
-      $0.query = "dev"
-      $0.selectedScope = .search
-      $0.isSearching = true
+    await store.send(.palette(.queryChanged("dev"))) {
+      $0.palette?.query = "dev"
+      $0.palette?.selectedScope = .search
+      $0.palette?.isSearching = true
     }
 
     await clock.advance(by: .milliseconds(90))
-    await store.receive(\.searchResultsUpdated) {
-      $0.results = IdentifiedArray(uniqueElements: results)
-      $0.isSearching = false
+    #expect(commands.value == [.searchFolders(query: "dev")])
+
+    await store.send(
+      .coreSnapshotReceived(CoreSnapshot(activeDialog: dialog, searchResults: results, isSearching: false))
+    ) {
+      $0.floatingButtonDialogFrame = nil
+      $0.palette?.results = IdentifiedArray(uniqueElements: results)
+      $0.palette?.isSearching = false
     }
 
-    await store.send(.moveSelection(-1))
-    await store.send(.moveSelection(1)) {
-      $0.selectedIndex = 1
+    await store.send(.palette(.moveSelection(-1)))
+    await store.send(.palette(.moveSelection(1))) {
+      $0.palette?.selectedIndex = 1
     }
-    await store.send(.moveSelection(1))
+    await store.send(.palette(.moveSelection(1)))
   }
 
   @Test
   func `folder palette switches between recents and search scopes with query`() async {
-    let dialog = ActiveDialog(pid: 7, appName: "TextEdit", kind: .open, frame: nil)
+    let dialog = ActiveDialog(pid: 11, appName: "TextEdit", kind: .open, frame: nil)
     let clock = TestClock()
-    let finderRecent = FolderSearchResult(path: "/Users/roey/Desktop", name: "Desktop", lastUsedDate: nil)
-    let spotlightDuplicate = FolderSearchResult(path: "/Users/roey/Desktop", name: "Desktop", lastUsedDate: Date())
-    let spotlightOther = FolderSearchResult(path: "/Users/roey/Documents", name: "Documents", lastUsedDate: Date())
+    let recent = FolderSearchResult(path: "/Users/roey/Desktop", name: "Desktop")
+    let searchHit = FolderSearchResult(path: "/Users/roey/Developer", name: "Developer")
+    let commands = LockIsolated<[CoreCommand]>([])
 
-    let store = TestStore(initialState: FolderPalette.State(dialog: dialog)) {
-      FolderPalette()
+    var initialState = AppFeature.State(activeDialog: dialog, recentFolders: [recent])
+    initialState.palette = FolderPalette.State(dialog: dialog, recentFolders: [recent], finderWindows: [])
+
+    let store = TestStore(initialState: initialState) {
+      AppFeature()
     } withDependencies: {
       $0.continuousClock = clock
-      $0.finderRecentFoldersClient.recentFolders = { [finderRecent] }
-      $0.folderSearchClient.search = { _ in
-        AsyncStream { continuation in
-          continuation.yield(
-            FolderSearchUpdate(results: [spotlightOther, spotlightDuplicate], isFinished: true)
-          )
-          continuation.finish()
-        }
+      $0.coreServiceClient.performCommand = { command in
+        commands.withValue { $0.append(command) }
       }
     }
 
-    await store.send(.onAppear) {
-      $0.finderRecentFolders = [finderRecent]
-      $0.selectedScope = .recents
-      $0.results = [finderRecent]
-    }
+    await store.send(.palette(.onAppear))
+    #expect(commands.value == [.cancelSearch])
 
-    await store.send(.queryChanged("d")) {
-      $0.query = "d"
-      $0.selectedScope = .search
-      $0.isSearching = true
-      $0.results = [finderRecent]
+    await store.send(.palette(.queryChanged("dev"))) {
+      $0.palette?.query = "dev"
+      $0.palette?.selectedScope = .search
+      $0.palette?.isSearching = true
     }
 
     await clock.advance(by: .milliseconds(90))
-    await store.receive(\.searchResultsUpdated) {
-      $0.isSearching = false
-      $0.results = [finderRecent, spotlightOther]
+    #expect(commands.value == [.cancelSearch, .searchFolders(query: "dev")])
+
+    await store.send(
+      .coreSnapshotReceived(
+        CoreSnapshot(activeDialog: dialog, recentFolders: [recent], searchResults: [searchHit], isSearching: false)
+      )
+    ) {
+      $0.palette?.results = [searchHit]
+      $0.palette?.isSearching = false
     }
 
-    await store.send(.queryChanged("")) {
-      $0.query = ""
-      $0.selectedScope = .recents
-      $0.results = [finderRecent]
+    await store.send(.palette(.queryChanged(""))) {
+      $0.palette?.query = ""
+      $0.palette?.selectedScope = .recents
+      $0.palette?.results = [recent]
     }
+    #expect(commands.value == [.cancelSearch, .searchFolders(query: "dev"), .cancelSearch])
   }
 
   @Test
@@ -184,22 +189,22 @@ struct AppFeatureTests {
       AppFeature()
     } withDependencies: {
       $0.continuousClock = clock
-      $0.hotkeyClient.setArmed = { _ in }
+      $0.coreServiceClient.performCommand = { _ in }
       $0.inputSourceServiceClient.activatePreferredSource = { }
       $0.inputSourceServiceClient.restorePreviousSource = { }
     }
 
-    await store.send(.activeDialogChanged(initialDialog)) {
+    await store.send(.coreSnapshotReceived(CoreSnapshot(activeDialog: initialDialog))) {
       $0.activeDialog = initialDialog
       $0.floatingButtonDialogFrame = initialFrame
     }
 
-    await store.send(.activeDialogChanged(movedOnce)) {
+    await store.send(.coreSnapshotReceived(CoreSnapshot(activeDialog: movedOnce))) {
       $0.activeDialog = movedOnce
     }
     await clock.advance(by: .milliseconds(500))
 
-    await store.send(.activeDialogChanged(movedTwice)) {
+    await store.send(.coreSnapshotReceived(CoreSnapshot(activeDialog: movedTwice))) {
       $0.activeDialog = movedTwice
     }
 
@@ -209,7 +214,7 @@ struct AppFeatureTests {
     }
 
     await store.send(.floatingButtonTapped) {
-      $0.palette = FolderPalette.State(dialog: movedTwice)
+      $0.palette = FolderPalette.State(dialog: movedTwice, recentFolders: [], finderWindows: [])
     }
 
     await store.send(.paletteResignedKey) {
@@ -218,27 +223,23 @@ struct AppFeatureTests {
   }
 
   @Test
-  func `folder palette loads open finder windows when finder scope is selected`() async {
+  func `folder palette displays finder windows immediately when finder scope is selected`() async {
     let dialog = ActiveDialog(pid: 12, appName: "TextEdit", kind: .open, frame: nil)
     let finderFolders = [
-      FolderSearchResult(path: "/Users/roey/Developer/DialogsPlus", name: "DialogsPlus", lastUsedDate: nil),
-      FolderSearchResult(path: "/Users/roey/Downloads", name: "Downloads", lastUsedDate: nil),
+      FolderSearchResult(path: "/Users/roey/Developer/DialogsPlus", name: "DialogsPlus"),
+      FolderSearchResult(path: "/Users/roey/Downloads", name: "Downloads"),
     ]
 
-    let store = TestStore(initialState: FolderPalette.State(dialog: dialog)) {
+    let store = TestStore(
+      initialState: FolderPalette.State(dialog: dialog, recentFolders: [], finderWindows: finderFolders)
+    ) {
       FolderPalette()
     } withDependencies: {
-      $0.finderWindowsClient.openFolders = { finderFolders }
+      $0.coreServiceClient.performCommand = { _ in }
     }
 
     await store.send(.scopeSelected(.finder)) {
       $0.selectedScope = .finder
-      $0.isSearching = true
-    }
-
-    await store.receive(\.finderWindowsLoaded) {
-      $0.finderWindowFolders = finderFolders
-      $0.isSearching = false
       $0.results = IdentifiedArray(uniqueElements: finderFolders)
     }
 
@@ -251,11 +252,7 @@ struct AppFeatureTests {
     await store.send(.cycleScope(-1))
     await store.receive(\.scopeSelected) {
       $0.selectedScope = .finder
-      $0.isSearching = true
       $0.results = IdentifiedArray(uniqueElements: finderFolders)
-    }
-    await store.receive(\.finderWindowsLoaded) {
-      $0.isSearching = false
     }
   }
 }

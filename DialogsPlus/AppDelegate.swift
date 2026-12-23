@@ -40,7 +40,7 @@ final class AppDelegate: RBMenuBarAppDelegate<EmptyView, EmptyView> {
     observationToken = observe { [weak self] in
       guard let self else { return }
       paletteController?.sync(
-        dialogAXFrame: store.floatingButtonDialogFrame,
+        dialogFrame: store.floatingButtonDialogFrame,
         paletteStore: store.scope(state: \.palette, action: \.palette),
       )
     }

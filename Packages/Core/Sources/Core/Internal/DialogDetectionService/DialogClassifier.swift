@@ -1,26 +1,6 @@
-import ApplicationServices
+import RBKit
 
-// MARK: - DialogKind
-
-enum DialogKind: String, Equatable, Sendable {
-  case open
-  case save
-}
-
-// MARK: - AXElementSnapshot
-
-struct AXElementSnapshot: Equatable, Sendable {
-  let role: String?
-  let subrole: String?
-  let identifier: String?
-  let title: String?
-  let buttonTitles: [String]
-  let hasFileListControl: Bool
-}
-
-// MARK: - DialogClassifier
-
-enum DialogClassifier {
+nonisolated enum DialogClassifier {
 
   // MARK: Internal
 
@@ -35,9 +15,9 @@ enum DialogClassifier {
     }
 
     let isDialogContainer =
-      snapshot.role == kAXSheetRole
-        || (snapshot.role == kAXWindowRole
-          && (snapshot.subrole == kAXDialogSubrole || snapshot.subrole == kAXStandardWindowSubrole))
+      snapshot.role == Role.sheet.rawValue
+        || (snapshot.role == Role.window.rawValue
+          && (snapshot.subrole == SubRole.dialog.rawValue || snapshot.subrole == SubRole.standardWindow.rawValue))
 
     guard isDialogContainer, snapshot.hasFileListControl else {
       return nil
@@ -61,15 +41,15 @@ enum DialogClassifier {
     return nil
   }
 
-  /// Builds a shallow snapshot of an `AXUIElement` with a bounded breadth-first traversal
-  /// so we never stall on deep view hierarchies.
-  static func snapshot(of element: AXUIElement, maxNodes: Int = 120) -> AXElementSnapshot {
-    let role = AXHelpers.stringAttribute(element, kAXRoleAttribute)
-    let subrole = AXHelpers.stringAttribute(element, kAXSubroleAttribute)
-    let identifier = AXHelpers.stringAttribute(element, kAXIdentifierAttribute)
-    let title = AXHelpers.stringAttribute(element, kAXTitleAttribute)
+  static func snapshot<AXClient: AXClientProtocol>(
+    of element: AXClient.UIElement,
+    client: AXClient,
+    maxNodes: Int = 120,
+  ) -> AXElementSnapshot {
+    let (role, subrole, identifier, title) =
+      (try? client.attributeValue(element: element, for: .role, .subrole, .identifier, .title))
+        ?? (nil, nil, nil, nil)
 
-    // Fast path: if the identifier already tells us it's an Open/Save panel, skip walking children.
     if let identifier, openPanelIdentifiers.contains(identifier) || savePanelIdentifiers.contains(identifier) {
       return AXElementSnapshot(
         role: role,
@@ -83,7 +63,7 @@ enum DialogClassifier {
 
     var buttonTitles = [String]()
     var hasFileListControl = false
-    var queue = AXHelpers.elementArrayAttribute(element, kAXChildrenAttribute)
+    var queue = (try? client.attributeValue(element: element, for: client.children)) ?? []
     var visited = 0
     var index = 0
 
@@ -92,18 +72,19 @@ enum DialogClassifier {
       index += 1
       visited += 1
 
-      let nodeRole = AXHelpers.stringAttribute(node, kAXRoleAttribute)
-      if nodeRole == kAXButtonRole {
-        if let buttonTitle = AXHelpers.stringAttribute(node, kAXTitleAttribute), !buttonTitle.isEmpty {
-          buttonTitles.append(buttonTitle)
+      let (nodeRole, nodeTitle) =
+        (try? client.attributeValue(element: node, for: .role, .title)) ?? (nil, nil)
+
+      if nodeRole == Role.button.rawValue {
+        if let nodeTitle, !nodeTitle.isEmpty {
+          buttonTitles.append(nodeTitle)
         }
-      } else if nodeRole == kAXOutlineRole || nodeRole == kAXBrowserRole {
+      } else if nodeRole == Role.outline.rawValue || nodeRole == Role.browser.rawValue {
         hasFileListControl = true
       }
 
       if visited < maxNodes {
-        let children = AXHelpers.elementArrayAttribute(node, kAXChildrenAttribute)
-        if !children.isEmpty {
+        if let children = try? client.attributeValue(element: node, for: client.children), !children.isEmpty {
           queue.append(contentsOf: children)
         }
       }
@@ -127,5 +108,4 @@ enum DialogClassifier {
   private static let cancelTitles: Set = ["cancel"]
   private static let saveActionTitles: Set = ["save", "export", "replace"]
   private static let openActionTitles: Set = ["open", "choose", "select", "import"]
-
 }

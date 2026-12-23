@@ -1,6 +1,6 @@
 import ApplicationServices
-import Core
 import Testing
+@testable import Core
 
 struct DialogClassifierTests {
   @Test

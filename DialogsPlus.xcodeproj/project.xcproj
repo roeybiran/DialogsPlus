@@ -22,14 +22,21 @@
       "kind": "remote",
       "repository": "https://github.com/roeybiran/RBKit",
       "version": {
-        "up-to-next-major-version": "0.10.6",
+        "up-to-next-major-version": "0.10.7",
       },
     }, {
       "kind": "local",
       "path": "Packages/Core",
+    }, {
+      "kind": "remote",
+      "repository": "https://github.com/roeybiran/rb-swiftlint",
+      "version": {
+        "up-to-next-major-version": "1.0.1",
+      },
     },
   ],
   "files": [
+    { "kind": "folder", "path": "Packages" },
     {
       "kind": "folder",
       "path": "DialogsPlus",
@@ -63,6 +70,9 @@
       "id": "891EBCA62EFE54143149BB1C",
       "product": "Products/DialogsPlusDEBUG.app",
       "product-type": "application",
+      "dependencies": [
+        { "kind": "package", "package": "rb-swiftlint", "product-name": "RBLint", "product-type": "build-tool-plugin" },
+      ],
       "build-phases": [
         "compile-sources",
         "frameworks",
@@ -132,6 +142,7 @@
       "test-host-target": "DialogsPlus",
       "dependencies": [
         "DialogsPlus",
+        { "kind": "package", "package": "rb-swiftlint", "product-name": "RBLint", "product-type": "build-tool-plugin" },
       ],
       "build-phases": [
         "compile-sources",

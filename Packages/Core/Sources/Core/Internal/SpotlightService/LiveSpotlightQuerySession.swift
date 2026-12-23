@@ -1,68 +1,11 @@
-import Dependencies
-import DependenciesMacros
 import Foundation
 
-// MARK: - FolderSearchUpdate
-
-struct FolderSearchUpdate: Equatable, Sendable {
-  let results: [FolderSearchResult]
-  let isFinished: Bool
-}
-
-// MARK: - FolderSearchClient
-
-@DependencyClient
-nonisolated struct FolderSearchClient: Sendable {
-  var search: @MainActor @Sendable (_ query: String) -> AsyncStream<FolderSearchUpdate> = { _ in
-    AsyncStream { $0.finish() }
-  }
-}
-
-// MARK: DependencyKey
-
-nonisolated extension FolderSearchClient: DependencyKey {
-  static let liveValue = Self(
-    search: { rawQuery in
-      let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-
-      if DirectPathResolver.isDirectPathQuery(trimmed) {
-        return AsyncStream { continuation in
-          let resolved = DirectPathResolver.resolve(query: trimmed)
-          continuation.yield(FolderSearchUpdate(results: resolved, isFinished: true))
-          continuation.finish()
-        }
-      }
-
-      return AsyncStream { continuation in
-        let session = LiveSpotlightSearchSession(queryText: trimmed, continuation: continuation)
-        session.start()
-
-        continuation.onTermination = { _ in
-          Task { @MainActor in
-            session.stop()
-          }
-        }
-      }
-    }
-  )
-
-  static let testValue = Self()
-}
-
-nonisolated extension DependencyValues {
-  var folderSearchClient: FolderSearchClient {
-    get { self[FolderSearchClient.self] }
-    set { self[FolderSearchClient.self] = newValue }
-  }
-}
-
-// MARK: - LiveSpotlightSearchSession
-
-private final class LiveSpotlightSearchSession {
+@MainActor
+final class LiveSpotlightQuerySession {
 
   // MARK: Lifecycle
 
-  init(queryText: String, continuation: AsyncStream<FolderSearchUpdate>.Continuation) {
+  init(queryText: String, continuation: AsyncStream<SpotlightQueryUpdate>.Continuation) {
     self.queryText = queryText
     self.continuation = continuation
   }
@@ -131,7 +74,7 @@ private final class LiveSpotlightSearchSession {
   // MARK: Private
 
   private let queryText: String
-  private let continuation: AsyncStream<FolderSearchUpdate>.Continuation
+  private let continuation: AsyncStream<SpotlightQueryUpdate>.Continuation
   private let query = NSMetadataQuery()
   private var observers = [NSObjectProtocol]()
 
@@ -139,10 +82,9 @@ private final class LiveSpotlightSearchSession {
     query.disableUpdates()
     defer { query.enableUpdates() }
 
-    let maxRawItems = 250
-    let count = min(query.resultCount, maxRawItems)
-    var candidates = [FolderSearchResult]()
-    candidates.reserveCapacity(count)
+    let count = min(query.resultCount, 250)
+    var items = [SpotlightFolderItem]()
+    items.reserveCapacity(count)
 
     for index in 0..<count {
       guard
@@ -155,10 +97,9 @@ private final class LiveSpotlightSearchSession {
         (item.value(forAttribute: NSMetadataItemDisplayNameKey) as? String)
           ?? (path as NSString).lastPathComponent
       let lastUsed = item.value(forAttribute: NSMetadataItemLastUsedDateKey) as? Date
-      candidates.append(FolderSearchResult(path: path, name: name, lastUsedDate: lastUsed))
+      items.append(SpotlightFolderItem(path: path, name: name, lastUsedDate: lastUsed))
     }
 
-    let ranked = FolderSearchRanker.rank(candidates, for: queryText, limit: 20)
-    continuation.yield(FolderSearchUpdate(results: ranked, isFinished: isFinished))
+    continuation.yield(SpotlightQueryUpdate(items: items, isFinished: isFinished))
   }
 }

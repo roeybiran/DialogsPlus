@@ -1,5 +1,8 @@
 import ComposableArchitecture
+import Core
 import Foundation
+
+// MARK: - FolderPalette
 
 @Reducer
 struct FolderPalette {
@@ -15,10 +18,10 @@ struct FolderPalette {
   @ObservableState
   struct State: Equatable {
     let dialog: ActiveDialog
-    var finderRecentFolders = [FolderSearchResult]()
     var finderWindowFolders = [FolderSearchResult]()
     var isSearching = false
     var query = ""
+    var recentFolders = [FolderSearchResult]()
     var results: IdentifiedArrayOf<FolderSearchResult> = []
     var selectedIndex = 0
     var selectedScope = Scope.recents
@@ -31,6 +34,69 @@ struct FolderPalette {
       guard results.indices.contains(selectedIndex) else { return results.first }
       return results[selectedIndex]
     }
+
+    static func matchingRecentFolders(
+      for trimmedQuery: String,
+      in recentFolders: [FolderSearchResult],
+    ) -> [FolderSearchResult] {
+      guard !trimmedQuery.isEmpty else {
+        return recentFolders
+      }
+      return recentFolders.filter {
+        $0.name.localizedCaseInsensitiveContains(trimmedQuery)
+      }
+    }
+
+    static func mergeWithRecentFolders(
+      spotlightResults: [FolderSearchResult],
+      query: String,
+      recentFolders: [FolderSearchResult],
+    ) -> [FolderSearchResult] {
+      let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+      if trimmed.hasPrefix("/") || trimmed.hasPrefix("~") {
+        return spotlightResults
+      }
+
+      let leadingRecents = matchingRecentFolders(for: trimmed, in: recentFolders)
+      var seen = Set(leadingRecents.map { ($0.path as NSString).standardizingPath })
+      var merged = leadingRecents
+
+      for result in spotlightResults {
+        let key = (result.path as NSString).standardizingPath
+        if seen.insert(key).inserted {
+          merged.append(result)
+        }
+      }
+
+      return merged
+    }
+
+    mutating func applySnapshot(_ snapshot: CoreSnapshot) {
+      recentFolders = snapshot.recentFolders
+      finderWindowFolders = snapshot.finderWindows
+      switch selectedScope {
+      case .recents:
+        results = IdentifiedArray(uniqueElements: snapshot.recentFolders)
+        isSearching = false
+
+      case .finder:
+        results = IdentifiedArray(uniqueElements: snapshot.finderWindows)
+        isSearching = false
+
+      case .search:
+        let merged = Self.mergeWithRecentFolders(
+          spotlightResults: snapshot.searchResults,
+          query: query,
+          recentFolders: snapshot.recentFolders,
+        )
+        results = IdentifiedArray(uniqueElements: merged)
+        isSearching = snapshot.isSearching
+      }
+      if selectedIndex >= results.count {
+        selectedIndex = 0
+      }
+    }
+
   }
 
   enum Action {
@@ -38,14 +104,12 @@ struct FolderPalette {
     case cycleScope(Int)
     case delegate(Delegate)
     case escapeKeyPressed
-    case finderWindowsLoaded([FolderSearchResult])
     case moveSelection(Int)
     case onAppear
     case queryChanged(String)
     case resultRowTapped(FolderSearchResult)
     case returnKeyPressed
     case scopeSelected(Scope)
-    case searchResultsUpdated(FolderSearchUpdate)
 
     @CasePathable
     enum Delegate {
@@ -74,20 +138,9 @@ struct FolderPalette {
 
       case .escapeKeyPressed:
         return .merge(
-          .cancel(id: CancelID.search),
-          .cancel(id: CancelID.finderWindows),
+          .cancel(id: CancelID.searchDebounce),
           .send(.delegate(.dismissed(reactivateTarget: true))),
         )
-
-      case .finderWindowsLoaded(let folders):
-        state.finderWindowFolders = folders
-        guard state.selectedScope == .finder else { return .none }
-        state.isSearching = false
-        state.results = IdentifiedArray(uniqueElements: folders)
-        if state.selectedIndex >= state.results.count {
-          state.selectedIndex = 0
-        }
-        return .none
 
       case .moveSelection(let delta):
         guard !state.results.isEmpty else {
@@ -98,7 +151,6 @@ struct FolderPalette {
         return .none
 
       case .onAppear:
-        state.finderRecentFolders = finderRecentFoldersClient.recentFolders()
         state.selectedScope = state.isSearchActive ? .search : .recents
         return runSearch(query: state.query, state: &state)
 
@@ -111,16 +163,14 @@ struct FolderPalette {
 
       case .resultRowTapped(let result):
         return .merge(
-          .cancel(id: CancelID.search),
-          .cancel(id: CancelID.finderWindows),
+          .cancel(id: CancelID.searchDebounce),
           .send(.delegate(.selectedFolder(state.dialog, result.path))),
         )
 
       case .returnKeyPressed:
         guard let selected = state.selectedResult else { return .none }
         return .merge(
-          .cancel(id: CancelID.search),
-          .cancel(id: CancelID.finderWindows),
+          .cancel(id: CancelID.searchDebounce),
           .send(.delegate(.selectedFolder(state.dialog, selected.path))),
         )
 
@@ -132,55 +182,23 @@ struct FolderPalette {
         case .recents:
           state.query = ""
           state.isSearching = false
-          state.results = IdentifiedArray(uniqueElements: state.finderRecentFolders)
-          return .merge(
-            .cancel(id: CancelID.search),
-            .cancel(id: CancelID.finderWindows),
-          )
+          state.results = IdentifiedArray(uniqueElements: state.recentFolders)
+          return cancelSearchEffect()
 
         case .finder:
           state.query = ""
-          state.isSearching = true
+          state.isSearching = false
           state.results = IdentifiedArray(uniqueElements: state.finderWindowFolders)
-          return .merge(
-            .cancel(id: CancelID.search),
-            .run { [finderWindowsClient] send in
-              let folders = await finderWindowsClient.openFolders()
-              await send(.finderWindowsLoaded(folders))
-            }
-            .cancellable(id: CancelID.finderWindows, cancelInFlight: true),
-          )
+          return cancelSearchEffect()
 
         case .search:
           if state.isSearchActive {
-            return .merge(
-              .cancel(id: CancelID.finderWindows),
-              runSearch(query: state.query, state: &state),
-            )
+            return runSearch(query: state.query, state: &state)
           }
           state.isSearching = false
           state.results = []
-          return .merge(
-            .cancel(id: CancelID.search),
-            .cancel(id: CancelID.finderWindows),
-          )
+          return cancelSearchEffect()
         }
-
-      case .searchResultsUpdated(let update):
-        guard state.selectedScope == .search else { return .none }
-        let merged = mergeWithFinderRecents(
-          spotlightResults: update.results,
-          query: state.query,
-          finderRecents: state.finderRecentFolders,
-        )
-        state.results = IdentifiedArray(uniqueElements: merged)
-        if state.selectedIndex >= state.results.count {
-          state.selectedIndex = 0
-        }
-        if update.isFinished {
-          state.isSearching = false
-        }
-        return .none
       }
     }
   }
@@ -188,14 +206,20 @@ struct FolderPalette {
   // MARK: Private
 
   private nonisolated enum CancelID: Hashable {
-    case finderWindows
-    case search
+    case searchDebounce
   }
 
   @Dependency(\.continuousClock) private var continuousClock
-  @Dependency(\.finderRecentFoldersClient) private var finderRecentFoldersClient
-  @Dependency(\.finderWindowsClient) private var finderWindowsClient
-  @Dependency(\.folderSearchClient) private var folderSearchClient
+  @Dependency(\.coreServiceClient) private var coreServiceClient
+
+  private func cancelSearchEffect() -> Effect<Action> {
+    .merge(
+      .cancel(id: CancelID.searchDebounce),
+      .run { [coreServiceClient] _ in
+        await coreServiceClient.performCommand(command: .cancelSearch)
+      },
+    )
+  }
 
   private func runSearch(query: String, state: inout State) -> Effect<Action> {
     let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -203,66 +227,46 @@ struct FolderPalette {
     if trimmed.isEmpty {
       state.isSearching = false
       state.results =
-        state.selectedScope == .recents
-          ? IdentifiedArray(uniqueElements: state.finderRecentFolders)
-          : []
-      return .cancel(id: CancelID.search)
+        switch state.selectedScope {
+        case .recents:
+          IdentifiedArray(uniqueElements: state.recentFolders)
+        case .finder:
+          IdentifiedArray(uniqueElements: state.finderWindowFolders)
+        case .search:
+          []
+        }
+      return cancelSearchEffect()
     }
 
-    let isDirectPath = DirectPathResolver.isDirectPathQuery(trimmed)
+    let isDirectPath = trimmed.hasPrefix("/") || trimmed.hasPrefix("~")
     state.isSearching = !isDirectPath
 
     if !isDirectPath {
-      let matchingRecents = matchingFinderRecents(for: trimmed, in: state.finderRecentFolders)
+      let matchingRecents = State.matchingRecentFolders(for: trimmed, in: state.recentFolders)
       if !matchingRecents.isEmpty {
         state.results = IdentifiedArray(uniqueElements: matchingRecents)
       }
     }
 
-    return .run { [continuousClock, folderSearchClient] send in
+    return .run { [continuousClock, coreServiceClient] _ in
       if !isDirectPath {
         try await continuousClock.sleep(for: .milliseconds(90))
       }
-      for await update in await folderSearchClient.search(query: query) {
-        await send(.searchResultsUpdated(update))
-      }
+      await coreServiceClient.performCommand(command: .searchFolders(query: query))
     }
-    .cancellable(id: CancelID.search, cancelInFlight: true)
+    .cancellable(id: CancelID.searchDebounce, cancelInFlight: true)
   }
+}
 
-  private func matchingFinderRecents(
-    for trimmedQuery: String,
-    in finderRecents: [FolderSearchResult],
-  ) -> [FolderSearchResult] {
-    guard !trimmedQuery.isEmpty else {
-      return finderRecents
-    }
-    return finderRecents.filter {
-      $0.name.localizedCaseInsensitiveContains(trimmedQuery)
-    }
-  }
-
-  private func mergeWithFinderRecents(
-    spotlightResults: [FolderSearchResult],
-    query: String,
-    finderRecents: [FolderSearchResult],
-  ) -> [FolderSearchResult] {
-    let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-    if DirectPathResolver.isDirectPathQuery(trimmed) {
-      return spotlightResults
-    }
-
-    let leadingRecents = matchingFinderRecents(for: trimmed, in: finderRecents)
-    var seen = Set(leadingRecents.map { ($0.path as NSString).standardizingPath })
-    var merged = leadingRecents
-
-    for result in spotlightResults {
-      let key = (result.path as NSString).standardizingPath
-      if seen.insert(key).inserted {
-        merged.append(result)
-      }
-    }
-
-    return merged
+extension FolderPalette.State {
+  init(
+    dialog: ActiveDialog,
+    recentFolders: [FolderSearchResult],
+    finderWindows: [FolderSearchResult],
+  ) {
+    self.dialog = dialog
+    self.recentFolders = recentFolders
+    finderWindowFolders = finderWindows
+    results = IdentifiedArray(uniqueElements: recentFolders)
   }
 }

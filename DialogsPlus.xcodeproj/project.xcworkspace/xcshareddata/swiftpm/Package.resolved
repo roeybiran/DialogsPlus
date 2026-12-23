@@ -1,5 +1,5 @@
 {
-  "originHash" : "32cffff114336a188a9a5f152951540b696d9ea209b6ba41f065ae1edfe1e596",
+  "originHash" : "9f2184b689578d502b5b7fdfe2f6a8e94ea2d3926aca67dc824ffd04feb7fadb",
   "pins" : [
     {
       "identity" : "combine-schedulers",
@@ -11,12 +11,21 @@
       }
     },
     {
+      "identity" : "rb-swiftlint",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/roeybiran/rb-swiftlint",
+      "state" : {
+        "revision" : "3b4ca729c90da6c2b1b7fd7f27515aadb9bf119f",
+        "version" : "1.0.1"
+      }
+    },
+    {
       "identity" : "rbkit",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/roeybiran/RBKit",
       "state" : {
-        "revision" : "32c5277bdbaaa2a250aa25320e368519742478d6",
-        "version" : "0.10.6"
+        "revision" : "555805200680c2326648e31415e64298401450f5",
+        "version" : "0.10.7"
       }
     },
     {

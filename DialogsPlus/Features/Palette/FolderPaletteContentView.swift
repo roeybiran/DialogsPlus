@@ -1,5 +1,6 @@
 import AppKit
 import ComposableArchitecture
+import Core
 import RBKit
 
 // MARK: - FolderPaletteContentView
@@ -94,10 +95,12 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDa
         ?? FolderResultCellView(identifier: identifier)
 
     let icon = nsWorkspaceClient.icon(forFile: result.path)
+    let rawParent = (result.path as NSString).deletingLastPathComponent
+    let parentPath = rawParent.isEmpty ? "/" : (rawParent as NSString).abbreviatingWithTildeInPath
     cell.configure(
       icon: icon,
       name: result.name,
-      parentPath: result.abbreviatedParentPath(),
+      parentPath: parentPath,
       isSelected: row == selectedIndex,
     )
     return cell
@@ -436,141 +439,4 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDa
     guard results.indices.contains(row) else { return }
     store.send(.resultRowTapped(results[row]))
   }
-}
-
-// MARK: - ScopePillButton
-
-private final class ScopePillButton: NSButton {
-
-  // MARK: Lifecycle
-
-  init(title: String) {
-    scopeTitle = title
-    super.init(frame: .zero)
-    isBordered = false
-    wantsLayer = true
-    layer?.cornerRadius = 5
-    setContentHuggingPriority(.required, for: .horizontal)
-    updateAppearance()
-  }
-
-  @available(*, unavailable)
-  required init?(coder _: NSCoder) {
-    fatalError("init(coder:) has not been implemented")
-  }
-
-  // MARK: Internal
-
-  var isSelectedScope = false {
-    didSet {
-      if isSelectedScope != oldValue {
-        updateAppearance()
-      }
-    }
-  }
-
-  override var intrinsicContentSize: NSSize {
-    let base = super.intrinsicContentSize
-    return NSSize(width: base.width + 14, height: 20)
-  }
-
-  func updateAppearance() {
-    let font = NSFont.systemFont(ofSize: 11, weight: isSelectedScope ? .semibold : .regular)
-    let color: NSColor = isSelectedScope ? .labelColor : .secondaryLabelColor
-    attributedTitle = NSAttributedString(
-      string: scopeTitle,
-      attributes: [.font: font, .foregroundColor: color],
-    )
-    layer?.backgroundColor =
-      isSelectedScope
-        ? NSColor.labelColor.withAlphaComponent(0.11).cgColor
-        : NSColor.clear.cgColor
-    invalidateIntrinsicContentSize()
-  }
-
-  // MARK: Private
-
-  private let scopeTitle: String
-}
-
-// MARK: - FolderResultRowView
-
-private final class FolderResultRowView: NSTableRowView {
-  override func drawSelection(in _: NSRect) {
-    guard selectionHighlightStyle != .none else { return }
-    let insetRect = bounds.insetBy(dx: 5, dy: 0.5)
-    let path = NSBezierPath(roundedRect: insetRect, xRadius: 6, yRadius: 6)
-    NSColor.controlAccentColor.setFill()
-    path.fill()
-  }
-}
-
-// MARK: - FolderResultCellView
-
-private final class FolderResultCellView: NSTableCellView {
-
-  // MARK: Lifecycle
-
-  init(identifier: NSUserInterfaceItemIdentifier) {
-    super.init(frame: .zero)
-    self.identifier = identifier
-
-    iconView.imageScaling = .scaleProportionallyDown
-    iconView.translatesAutoresizingMaskIntoConstraints = false
-
-    nameLabel.font = .systemFont(ofSize: 13, weight: .medium)
-    nameLabel.lineBreakMode = .byTruncatingTail
-    nameLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
-    nameLabel.translatesAutoresizingMaskIntoConstraints = false
-
-    pathLabel.font = .systemFont(ofSize: 11)
-    pathLabel.lineBreakMode = .byTruncatingHead
-    pathLabel.alignment = .right
-    pathLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-    pathLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
-    pathLabel.translatesAutoresizingMaskIntoConstraints = false
-
-    addSubview(iconView)
-    addSubview(nameLabel)
-    addSubview(pathLabel)
-
-    NSLayoutConstraint.activate([
-      iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-      iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
-      iconView.widthAnchor.constraint(equalToConstant: 16),
-      iconView.heightAnchor.constraint(equalToConstant: 16),
-
-      nameLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 8),
-      nameLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
-
-      pathLabel.leadingAnchor.constraint(greaterThanOrEqualTo: nameLabel.trailingAnchor, constant: 12),
-      pathLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-      pathLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
-    ])
-  }
-
-  @available(*, unavailable)
-  required init?(coder _: NSCoder) {
-    fatalError("init(coder:) has not been implemented")
-  }
-
-  // MARK: Internal
-
-  func configure(icon: NSImage, name: String, parentPath: String, isSelected: Bool) {
-    iconView.image = icon
-    nameLabel.stringValue = name
-    pathLabel.stringValue = parentPath
-    setSelected(isSelected)
-  }
-
-  func setSelected(_ isSelected: Bool) {
-    nameLabel.textColor = isSelected ? .white : .labelColor
-    pathLabel.textColor = isSelected ? NSColor.white.withAlphaComponent(0.82) : .secondaryLabelColor
-  }
-
-  // MARK: Private
-
-  private let iconView = NSImageView()
-  private let nameLabel = NSTextField(labelWithString: "")
-  private let pathLabel = NSTextField(labelWithString: "")
 }

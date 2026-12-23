@@ -111,6 +111,7 @@ jobs:
         run: |
           set -euo pipefail
           xcodebuild archive \
+            -skipPackagePluginValidation \
             -project "$PROJECT_PATH" \
             -scheme "$SCHEME" \
             -configuration Release \

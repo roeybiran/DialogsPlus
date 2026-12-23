@@ -14,7 +14,8 @@ let package = Package(
   dependencies: [
     .package(url: "https://github.com/pointfreeco/swift-clocks", from: "1.0.4"),
     .package(url: "https://github.com/pointfreeco/swift-dependencies", from: "1.0.0"),
-    .package(url: "https://github.com/roeybiran/RBKit", from: "0.10.6"),
+    .package(url: "https://github.com/roeybiran/RBKit", from: "0.10.7"),
+    .package(url: "https://github.com/roeybiran/rb-swiftlint", from: "1.0.1"),
   ],
   targets: [
     .target(
@@ -24,6 +25,7 @@ let package = Package(
         .product(name: "DependenciesMacros", package: "swift-dependencies"),
         .product(name: "RBKit", package: "RBKit"),
       ],
+      plugins: [.plugin(name: "RBLint", package: "rb-swiftlint")],
     ),
     .testTarget(
       name: "CoreTests",
@@ -32,7 +34,9 @@ let package = Package(
         .product(name: "Clocks", package: "swift-clocks"),
         .product(name: "Dependencies", package: "swift-dependencies"),
         .product(name: "DependenciesTestSupport", package: "swift-dependencies"),
+        .product(name: "RBKitTestSupport", package: "RBKit"),
       ],
+      plugins: [.plugin(name: "RBLint", package: "rb-swiftlint")],
     ),
   ],
   swiftLanguageModes: [.v6],
