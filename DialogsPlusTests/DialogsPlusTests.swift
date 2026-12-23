@@ -6,10 +6,10 @@ import Testing
 @MainActor
 struct DialogsPlusTests {
   @Test
-  func `app config uses system symbol, accessibility permission, onboarding, and input source setting`() {
+  func `app config uses custom status item image, accessibility permission, onboarding, and input source setting`() {
     let config = AppDelegate().makeRBMenuBarAppConfig()
 
-    #expect(config.statusItemImage == .systemSymbol("folder.badge.gearshape", accessibilityDescription: "DialogsPlus"))
+    #expect(config.statusItemImage == .named("StatusItem"))
     #expect(config.permissions.count == 1)
     #expect(config.licensing == nil)
     #expect(config.analyticsAppID == nil)

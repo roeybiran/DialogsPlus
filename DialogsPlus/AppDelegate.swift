@@ -12,7 +12,7 @@ final class AppDelegate: RBMenuBarAppDelegate<EmptyView, EmptyView> {
   override func makeRBMenuBarAppConfig() -> RBMenuBarAppConfig<EmptyView, EmptyView> {
     let websiteURL = URL(string: "https://github.com/roeybiran/DialogsPlus")!
     return RBMenuBarAppConfig(
-      statusItemImage: .systemSymbol("folder.badge.gearshape", accessibilityDescription: "DialogsPlus"),
+      statusItemImage: .named("StatusItem"),
       permissions: [
         .accessibility(reason: "Detect and navigate Open and Save dialogs in other apps.")
       ],
