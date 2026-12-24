@@ -3,24 +3,6 @@ import Dependencies
 import OSLog
 import RBKit
 
-// MARK: - DialogDetectionService
-
-private let dialogDetectionLogger = Logger(subsystem: "DialogsPlus", category: "DialogDetection")
-
-private let observedDialogNotifications: [AXNotification] = [
-  .focusedWindowChanged,
-  .mainWindowChanged,
-  .windowCreated,
-  .sheetCreated,
-  .uiElementDestroyed,
-  .moved,
-  .resized,
-  .windowMiniaturized,
-  .windowDeminiaturized,
-]
-
-// MARK: - DialogDetectionService
-
 actor DialogDetectionService<AXClient: AXClientProtocol, RunLoopClient: CFRunLoopClientProtocol>
   where AXClient.RunLoopSource == RunLoopClient.RunLoopSource
 {
@@ -98,6 +80,7 @@ actor DialogDetectionService<AXClient: AXClientProtocol, RunLoopClient: CFRunLoo
   @Dependency(\.appWatcherClient) private var appWatcherClient
   @Dependency(\.nsRunningApplicationClient) private var nsRunningApplicationClient
   @Dependency(\.nsWorkspaceClient) private var nsWorkspaceClient
+  @Dependency(\.screenClient) private var screenClient
 
   private let axClient: AXClient
   private let axObserverManager: AXObserverManager<AXClient, RunLoopClient>
@@ -156,7 +139,7 @@ actor DialogDetectionService<AXClient: AXClientProtocol, RunLoopClient: CFRunLoo
     axTask = Task { [weak self] in
       guard let self else { return }
       do {
-        try await withRetryingOnAXTimeout(retryingEvery: .milliseconds(250), until: .seconds(5)) {
+        try await withRetryingOnAXTimeout(retryingEvery: .axObserverRetryInterval, until: .axObserverRetryTimeout) {
           try await self.axObserverManager.createObserver(process: pid)
         }
         let appElement = axClient.application(pid: pid)
@@ -187,15 +170,14 @@ actor DialogDetectionService<AXClient: AXClientProtocol, RunLoopClient: CFRunLoo
 
     if candidates.isEmpty {
       let windows = (try? axClient.attributeValue(element: appElement, for: axClient.windows)) ?? []
-      for window in windows.prefix(3) {
+      for window in windows.prefix(.maxFallbackDialogWindows) {
         candidates.append(contentsOf: attachedSheets(of: window))
         candidates.append(window)
       }
     }
 
     for candidate in candidates {
-      let snapshot = DialogClassifier.snapshot(of: candidate, client: axClient)
-      if let kind = DialogClassifier.classify(snapshot) {
+      if let kind = classify(candidate) {
         let frame = frameAttribute(of: candidate)
         return ActiveDialog(
           pid: pid,
@@ -209,6 +191,80 @@ actor DialogDetectionService<AXClient: AXClientProtocol, RunLoopClient: CFRunLoo
     return nil
   }
 
+  private func classify(_ element: AXClient.UIElement, maxNodes: Int = .maxDialogInspectionNodes) -> DialogKind? {
+    let (role, subrole, identifier) =
+      (try? axClient.attributeValue(element: element, for: .role, .subrole, .identifier))
+        ?? (nil, nil, nil)
+
+    if let identifier {
+      if openPanelIdentifiers.contains(identifier) {
+        return .open
+      }
+      if savePanelIdentifiers.contains(identifier) {
+        return .save
+      }
+    }
+
+    let isDialogContainer =
+      role == Role.sheet.rawValue
+        || (role == Role.window.rawValue
+          && (subrole == SubRole.dialog.rawValue || subrole == SubRole.standardWindow.rawValue))
+
+    guard isDialogContainer else {
+      return nil
+    }
+
+    var buttonTitles = [String]()
+    var hasFileListControl = false
+    var queue = (try? axClient.attributeValue(element: element, for: axClient.children)) ?? []
+    var visited = 0
+    var index = 0
+
+    while index < queue.count, visited < maxNodes {
+      let node = queue[index]
+      index += 1
+      visited += 1
+
+      let (nodeRole, nodeTitle) =
+        (try? axClient.attributeValue(element: node, for: .role, .title)) ?? (nil, nil)
+
+      if nodeRole == Role.button.rawValue {
+        if let nodeTitle, !nodeTitle.isEmpty {
+          buttonTitles.append(nodeTitle)
+        }
+      } else if nodeRole == Role.outline.rawValue || nodeRole == Role.browser.rawValue {
+        hasFileListControl = true
+      }
+
+      if visited < maxNodes {
+        if let children = try? axClient.attributeValue(element: node, for: axClient.children), !children.isEmpty {
+          queue.append(contentsOf: children)
+        }
+      }
+    }
+
+    guard hasFileListControl else {
+      return nil
+    }
+
+    let normalizedButtons = Set(
+      buttonTitles.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+    )
+
+    guard !normalizedButtons.isDisjoint(with: cancelButtonTitles) else {
+      return nil
+    }
+
+    if !normalizedButtons.isDisjoint(with: saveActionButtonTitles) {
+      return .save
+    }
+    if !normalizedButtons.isDisjoint(with: openActionButtonTitles) {
+      return .open
+    }
+
+    return nil
+  }
+
   private func frameAttribute(of element: AXClient.UIElement) -> CGRect? {
     let axRect: CGRect? =
       if let (origin, size) = try? axClient.attributeValue(element: element, for: .position, .size), let origin, let size {
@@ -216,8 +272,7 @@ actor DialogDetectionService<AXClient: AXClientProtocol, RunLoopClient: CFRunLoo
       } else {
         try? axClient.attributeValue(element: element, for: .frame)
       }
-    guard let axRect else { return nil }
-    let primaryHeight = CGDisplayBounds(CGMainDisplayID()).height
+    guard let axRect, let primaryHeight = screenClient.screens().first?.frame.height else { return nil }
     return CGRect(
       x: axRect.origin.x,
       y: primaryHeight - axRect.origin.y - axRect.height,

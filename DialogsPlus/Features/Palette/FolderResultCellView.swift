@@ -11,12 +11,14 @@ final class FolderResultCellView: NSTableCellView {
     iconView.imageScaling = .scaleProportionallyDown
     iconView.translatesAutoresizingMaskIntoConstraints = false
 
-    nameLabel.font = .systemFont(ofSize: 13, weight: .medium)
+    nameLabel.font = .systemFont(ofSize: .paletteCellNameFontSize, weight: .medium)
+    nameLabel.textColor = .labelColor
     nameLabel.lineBreakMode = .byTruncatingTail
     nameLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
     nameLabel.translatesAutoresizingMaskIntoConstraints = false
 
-    pathLabel.font = .systemFont(ofSize: 11)
+    pathLabel.font = .systemFont(ofSize: .paletteCellPathFontSize)
+    pathLabel.textColor = .secondaryLabelColor
     pathLabel.lineBreakMode = .byTruncatingHead
     pathLabel.alignment = .right
     pathLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -28,16 +30,16 @@ final class FolderResultCellView: NSTableCellView {
     addSubview(pathLabel)
 
     NSLayoutConstraint.activate([
-      iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+      iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: .paletteCellHorizontalPadding),
       iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
-      iconView.widthAnchor.constraint(equalToConstant: 16),
-      iconView.heightAnchor.constraint(equalToConstant: 16),
+      iconView.widthAnchor.constraint(equalToConstant: .paletteCellIconSize),
+      iconView.heightAnchor.constraint(equalToConstant: .paletteCellIconSize),
 
-      nameLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 8),
+      nameLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: .paletteCellIconSpacing),
       nameLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
 
-      pathLabel.leadingAnchor.constraint(greaterThanOrEqualTo: nameLabel.trailingAnchor, constant: 12),
-      pathLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+      pathLabel.leadingAnchor.constraint(greaterThanOrEqualTo: nameLabel.trailingAnchor, constant: .paletteCellPathSpacing),
+      pathLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -.paletteCellHorizontalPadding),
       pathLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
     ])
   }
@@ -49,16 +51,10 @@ final class FolderResultCellView: NSTableCellView {
 
   // MARK: Internal
 
-  func configure(icon: NSImage, name: String, parentPath: String, isSelected: Bool) {
+  func configure(icon: NSImage, name: String, parentPath: String) {
     iconView.image = icon
     nameLabel.stringValue = name
     pathLabel.stringValue = parentPath
-    setSelected(isSelected)
-  }
-
-  func setSelected(_ isSelected: Bool) {
-    nameLabel.textColor = isSelected ? .white : .labelColor
-    pathLabel.textColor = isSelected ? NSColor.white.withAlphaComponent(0.82) : .secondaryLabelColor
   }
 
   // MARK: Private

@@ -85,6 +85,10 @@
           "build-phase": { "build-phase": "frameworks" },
         }, {
           "package": "RBKit",
+          "product-name": "HotKeyRecorder",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
+          "package": "RBKit",
           "product-name": "PermissionsKit",
           "build-phase": { "build-phase": "frameworks" },
         }, {

@@ -1,5 +1,5 @@
 import Dependencies
-import Foundation
+@preconcurrency import Foundation
 import RBKit
 
 actor SpotlightService {
@@ -16,41 +16,198 @@ actor SpotlightService {
     let home = fileManagerClient.homeDirectoryForCurrentUser().path
 
     if Self.isDirectPathQuery(trimmed) {
-      let resolved = resolveDirectPath(query: trimmed, homeDirectory: home, limit: 20)
+      let resolved = resolveDirectPath(query: trimmed, homeDirectory: home, limit: .spotlightResultLimit)
       return AsyncStream { continuation in
         continuation.yield((results: resolved, isFinished: true))
         continuation.finish()
       }
     }
 
-    let rawStream = await spotlightQueryClient.searchFolders(query: trimmed)
-    return AsyncStream { continuation in
-      let task = Task {
-        for await update in rawStream {
-          let candidates = update.items.map {
-            FolderSearchResult(
-              path: $0.path,
-              name: $0.name,
-              lastUsedDate: $0.lastUsedDate,
-            )
-          }
-          let ranked = rank(candidates, for: trimmed, limit: 20)
-          continuation.yield((results: ranked, isFinished: update.isFinished))
-        }
-        continuation.finish()
+    let cutoff: Date? = trimmed.isEmpty
+      ? (calendar.date(byAdding: .day, value: .spotlightRecentCutoffDays, to: now) ?? now)
+      : nil
+    let notificationCenter = notificationCenter
+    let nsMetadataQueryClient = nsMetadataQueryClient
+    let (stream, continuation) = AsyncStream.makeStream(of: (results: [FolderSearchResult], isFinished: Bool).self)
+    let stop: @MainActor @Sendable () -> Void = await MainActor.run {
+      let query = NSMetadataQuery()
+      query.predicate = Self.makePredicate(for: trimmed, cutoff: cutoff)
+      query.sortDescriptors = [NSSortDescriptor(key: NSMetadataItemLastUsedDateKey, ascending: false)]
+
+      let emit: @MainActor (Bool) -> Void = { isFinished in
+        nsMetadataQueryClient.disableUpdates(query: query)
+        let rawResults = nsMetadataQueryClient.results(query: query)
+        nsMetadataQueryClient.enableUpdates(query: query)
+        let items = (rawResults as? [NSMetadataItem]) ?? []
+        let candidates = Self.extractFolders(from: items, maxCount: .spotlightMaxExtractedItems)
+        let ranked = Self.rank(candidates, for: trimmed, limit: .spotlightResultLimit)
+        continuation.yield((results: ranked, isFinished: isFinished))
       }
 
-      continuation.onTermination = { _ in
-        task.cancel()
+      let finishObserver = notificationCenter.addObserver(
+        forName: .NSMetadataQueryDidFinishGathering,
+        object: query,
+        queue: .main,
+      ) { _ in
+        MainActor.assumeIsolated { emit(true) }
+      }
+      let updateObserver = notificationCenter.addObserver(
+        forName: .NSMetadataQueryDidUpdate,
+        object: query,
+        queue: .main,
+      ) { _ in
+        MainActor.assumeIsolated { emit(false) }
+      }
+
+      _ = nsMetadataQueryClient.start(query: query)
+
+      return { @MainActor in
+        notificationCenter.removeObserver(finishObserver)
+        notificationCenter.removeObserver(updateObserver)
+        nsMetadataQueryClient.stop(query: query)
       }
     }
+
+    continuation.onTermination = { _ in
+      Task { @MainActor in
+        stop()
+      }
+    }
+
+    return stream
   }
 
   // MARK: Private
 
+  @Dependency(\.calendar) private var calendar
+  @Dependency(\.date.now) private var now
   @Dependency(\.fileManagerClient) private var fileManagerClient
-  @Dependency(\.spotlightQueryClient) private var spotlightQueryClient
+  @Dependency(\.notificationCenter) private var notificationCenter
+  @Dependency(\.nsMetadataQueryClient) private var nsMetadataQueryClient
   @Dependency(\.urlClient) private var urlClient
+
+  @MainActor
+  private static func makePredicate(for queryText: String, cutoff: Date?) -> NSPredicate {
+    if queryText.isEmpty, let cutoff {
+      return NSPredicate(
+        format: "%K == %@ AND %K >= %@",
+        NSMetadataItemContentTypeKey,
+        "public.folder",
+        NSMetadataItemLastUsedDateKey,
+        cutoff as NSDate,
+      )
+    }
+
+    return NSPredicate(
+      format: "%K == %@ AND (%K CONTAINS[cd] %@ OR %K CONTAINS[cd] %@)",
+      NSMetadataItemContentTypeKey,
+      "public.folder",
+      NSMetadataItemDisplayNameKey,
+      queryText,
+      NSMetadataItemFSNameKey,
+      queryText,
+    )
+  }
+
+  @MainActor
+  private static func extractFolders(from items: [NSMetadataItem], maxCount: Int) -> [FolderSearchResult] {
+    items.prefix(maxCount).compactMap { item in
+      guard let path = item.value(forAttribute: NSMetadataItemPathKey) as? String else {
+        return nil
+      }
+      let name =
+        (item.value(forAttribute: NSMetadataItemDisplayNameKey) as? String)
+          ?? (path as NSString).lastPathComponent
+      let lastUsedDate = item.value(forAttribute: NSMetadataItemLastUsedDateKey) as? Date
+      return FolderSearchResult(path: path, name: name, lastUsedDate: lastUsedDate)
+    }
+  }
+
+  private static func rank(
+    _ candidates: [FolderSearchResult],
+    for query: String,
+    limit: Int,
+  ) -> [FolderSearchResult] {
+    let normalizedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+
+    var uniqueByPath = [String: FolderSearchResult]()
+    for candidate in candidates {
+      let key = (candidate.path as NSString).standardizingPath
+      if let existing = uniqueByPath[key] {
+        let existingDate = existing.lastUsedDate ?? .distantPast
+        let newDate = candidate.lastUsedDate ?? .distantPast
+        if newDate > existingDate {
+          uniqueByPath[key] = candidate
+        }
+      } else {
+        uniqueByPath[key] = candidate
+      }
+    }
+
+    let sorted = uniqueByPath.values.sorted { lhs, rhs in
+      let lhsScore = score(lhs, normalizedQuery: normalizedQuery)
+      let rhsScore = score(rhs, normalizedQuery: normalizedQuery)
+      if lhsScore != rhsScore {
+        return lhsScore < rhsScore
+      }
+
+      let lhsDate = lhs.lastUsedDate ?? .distantPast
+      let rhsDate = rhs.lastUsedDate ?? .distantPast
+      if lhsDate != rhsDate {
+        return lhsDate > rhsDate
+      }
+
+      let lhsDepth = pathDepth(lhs.path)
+      let rhsDepth = pathDepth(rhs.path)
+      if lhsDepth != rhsDepth {
+        return lhsDepth < rhsDepth
+      }
+
+      return lhs.path.localizedStandardCompare(rhs.path) == .orderedAscending
+    }
+
+    return Array(sorted.prefix(limit))
+  }
+
+  private static func score(_ result: FolderSearchResult, normalizedQuery: String) -> Int {
+    var penalty = isLowSignalPath(result.path) ? Int.spotlightLowSignalPathPenalty : 0
+
+    guard !normalizedQuery.isEmpty else {
+      return penalty
+    }
+
+    let name = result.name.lowercased()
+    if name == normalizedQuery {
+      penalty += 0
+    } else if name.hasPrefix(normalizedQuery) {
+      penalty += 1
+    } else if matchesWordBoundary(name: name, query: normalizedQuery) {
+      penalty += 2
+    } else if name.contains(normalizedQuery) {
+      penalty += 3
+    } else {
+      penalty += 4
+    }
+
+    return penalty
+  }
+
+  private static func matchesWordBoundary(name: String, query: String) -> Bool {
+    let delimiters = CharacterSet.alphanumerics.inverted
+    let parts = name.components(separatedBy: delimiters)
+    return parts.contains { $0.hasPrefix(query) }
+  }
+
+  private static func isLowSignalPath(_ path: String) -> Bool {
+    path.contains("/.")
+      || path.contains("/Library/")
+      || path.contains("/node_modules/")
+      || path.contains("/DerivedData/")
+  }
+
+  private static func pathDepth(_ path: String) -> Int {
+    path.split(separator: "/").count
+  }
 
   private func resolveDirectPath(
     query: String,
@@ -120,89 +277,4 @@ actor SpotlightService {
     return path
   }
 
-  private func rank(
-    _ candidates: [FolderSearchResult],
-    for query: String,
-    limit: Int,
-  ) -> [FolderSearchResult] {
-    let normalizedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-
-    var uniqueByPath = [String: FolderSearchResult]()
-    for candidate in candidates {
-      let key = (candidate.path as NSString).standardizingPath
-      if let existing = uniqueByPath[key] {
-        let existingDate = existing.lastUsedDate ?? .distantPast
-        let newDate = candidate.lastUsedDate ?? .distantPast
-        if newDate > existingDate {
-          uniqueByPath[key] = candidate
-        }
-      } else {
-        uniqueByPath[key] = candidate
-      }
-    }
-
-    let sorted = uniqueByPath.values.sorted { lhs, rhs in
-      let lhsScore = score(lhs, normalizedQuery: normalizedQuery)
-      let rhsScore = score(rhs, normalizedQuery: normalizedQuery)
-      if lhsScore != rhsScore {
-        return lhsScore < rhsScore
-      }
-
-      let lhsDate = lhs.lastUsedDate ?? .distantPast
-      let rhsDate = rhs.lastUsedDate ?? .distantPast
-      if lhsDate != rhsDate {
-        return lhsDate > rhsDate
-      }
-
-      let lhsDepth = pathDepth(lhs.path)
-      let rhsDepth = pathDepth(rhs.path)
-      if lhsDepth != rhsDepth {
-        return lhsDepth < rhsDepth
-      }
-
-      return lhs.path.localizedStandardCompare(rhs.path) == .orderedAscending
-    }
-
-    return Array(sorted.prefix(limit))
-  }
-
-  private func score(_ result: FolderSearchResult, normalizedQuery: String) -> Int {
-    var penalty = isLowSignalPath(result.path) ? 10 : 0
-
-    guard !normalizedQuery.isEmpty else {
-      return penalty
-    }
-
-    let name = result.name.lowercased()
-    if name == normalizedQuery {
-      penalty += 0
-    } else if name.hasPrefix(normalizedQuery) {
-      penalty += 1
-    } else if matchesWordBoundary(name: name, query: normalizedQuery) {
-      penalty += 2
-    } else if name.contains(normalizedQuery) {
-      penalty += 3
-    } else {
-      penalty += 4
-    }
-
-    return penalty
-  }
-
-  private func matchesWordBoundary(name: String, query: String) -> Bool {
-    let delimiters = CharacterSet.alphanumerics.inverted
-    let parts = name.components(separatedBy: delimiters)
-    return parts.contains { $0.hasPrefix(query) }
-  }
-
-  private func isLowSignalPath(_ path: String) -> Bool {
-    path.contains("/.")
-      || path.contains("/Library/")
-      || path.contains("/node_modules/")
-      || path.contains("/DerivedData/")
-  }
-
-  private func pathDepth(_ path: String) -> Int {
-    path.split(separator: "/").count
-  }
 }

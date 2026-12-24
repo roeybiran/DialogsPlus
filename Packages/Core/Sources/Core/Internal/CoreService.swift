@@ -14,7 +14,6 @@ actor CoreService<AXClient: AXClientProtocol, RunLoopClient: CFRunLoopClientProt
 
   init(axClient: AXClient, runLoopClient: RunLoopClient) {
     dialogDetectionService = DialogDetectionService(axClient: axClient, runLoopClient: runLoopClient)
-    finderWindowsService = FinderWindowsService(axClient: axClient, runLoopClient: runLoopClient)
   }
 
   deinit {
@@ -47,11 +46,7 @@ actor CoreService<AXClient: AXClientProtocol, RunLoopClient: CFRunLoopClientProt
       return stream
     }
 
-    let finderWindowUpdates = await finderWindowsService.start()
-    guard sessionID == currentSessionID else {
-      continuation.finish()
-      return stream
-    }
+    state.finderWindows = finderWindowsService.openFolders()
 
     let dialogTask = Task { [weak self] in
       for await dialog in dialogUpdates {
@@ -67,14 +62,7 @@ actor CoreService<AXClient: AXClientProtocol, RunLoopClient: CFRunLoopClientProt
       }
     }
 
-    let finderTask = Task { [weak self] in
-      for await folders in finderWindowUpdates {
-        if Task.isCancelled { break }
-        await self?.updateFinderWindows(folders, sessionID: currentSessionID)
-      }
-    }
-
-    streamTasks = [dialogTask, recentsTask, finderTask]
+    streamTasks = [dialogTask, recentsTask]
 
     let capturedTasks = streamTasks
     continuation.onTermination = { [weak self] _ in
@@ -106,7 +94,8 @@ actor CoreService<AXClient: AXClientProtocol, RunLoopClient: CFRunLoopClientProt
     case .refresh:
       await dialogDetectionService.refresh()
       await finderRecentFoldersService.refresh()
-      await finderWindowsService.refresh()
+      state.finderWindows = finderWindowsService.openFolders()
+      emitSnapshotIfChanged(ifSessionMatches: sessionID)
 
     case .searchFolders(let query):
       await startSearch(query: query)
@@ -134,7 +123,7 @@ actor CoreService<AXClient: AXClientProtocol, RunLoopClient: CFRunLoopClientProt
 
   private let dialogDetectionService: DialogDetectionService<AXClient, RunLoopClient>
   private let finderRecentFoldersService = FinderRecentFoldersService()
-  private let finderWindowsService: FinderWindowsService<AXClient, RunLoopClient>
+  private let finderWindowsService = FinderWindowsService()
   private let spotlightService = SpotlightService()
 
   private var state = State()
@@ -151,16 +140,16 @@ actor CoreService<AXClient: AXClientProtocol, RunLoopClient: CFRunLoopClientProt
     }
 
     await reactivateApp(pid: dialog.pid)
-    try? await continuousClock.sleep(for: .milliseconds(70))
+    try? await continuousClock.sleep(for: .navigationReactivationDelay)
 
     let savedPasteboardItems = snapshotPasteboard()
     nsPasteboardClient.clearContents()
     _ = nsPasteboardClient.setString(path, .string)
-    try? await continuousClock.sleep(for: .milliseconds(25))
+    try? await continuousClock.sleep(for: .navigationPasteboardDelay)
 
     postKeyCombo(keyCode: CGKeyCode(kVK_ANSI_V), flags: [.maskCommand])
 
-    try? await continuousClock.sleep(for: .milliseconds(150))
+    try? await continuousClock.sleep(for: .navigationPasteboardRestoreDelay)
     restorePasteboard(savedPasteboardItems)
 
     logger.info("Pasted folder path into \(dialog.appName, privacy: .public) dialog: \(path, privacy: .private)")
@@ -278,22 +267,18 @@ actor CoreService<AXClient: AXClientProtocol, RunLoopClient: CFRunLoopClientProt
     guard self.sessionID == sessionID else { return }
     let didOpenNewDialog = state.activeDialog == nil && dialog != nil
     state.activeDialog = dialog
+    if didOpenNewDialog {
+      state.finderWindows = finderWindowsService.openFolders()
+    }
     emitSnapshotIfChanged(ifSessionMatches: sessionID)
     if didOpenNewDialog {
       await finderRecentFoldersService.refresh()
-      await finderWindowsService.refresh()
     }
   }
 
   private func updateRecentFolders(_ folders: [FolderSearchResult], sessionID: Int) {
     guard self.sessionID == sessionID else { return }
     state.recentFolders = folders
-    emitSnapshotIfChanged(ifSessionMatches: sessionID)
-  }
-
-  private func updateFinderWindows(_ folders: [FolderSearchResult], sessionID: Int) {
-    guard self.sessionID == sessionID else { return }
-    state.finderWindows = folders
     emitSnapshotIfChanged(ifSessionMatches: sessionID)
   }
 

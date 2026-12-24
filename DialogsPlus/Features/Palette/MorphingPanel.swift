@@ -18,7 +18,7 @@ final class MorphingPanel: NSPanel {
   override func sendEvent(_ event: NSEvent) {
     if
       event.type == .keyDown,
-      event.keyCode == 48,
+      event.keyCode == .tabKeyCode,
       event.modifierFlags.contains(.control),
       generalMenu?.performKeyEquivalent(with: event) == true
     {
@@ -35,7 +35,7 @@ final class MorphingPanel: NSPanel {
   }
 
   override func animationResizeTime(_: NSRect) -> TimeInterval {
-    0.15
+    .panelDefaultAnimationDuration
   }
 
   override func animation(forKey key: NSAnimatablePropertyKey) -> Any? {
@@ -48,7 +48,7 @@ final class MorphingPanel: NSPanel {
 
   func animateFrame(
     _ targetFrame: NSRect,
-    duration: TimeInterval = 0.15,
+    duration: TimeInterval = .panelDefaultAnimationDuration,
     completion: (@MainActor () -> Void)? = nil,
   ) {
     NSAnimationContext.runAnimationGroup { context in

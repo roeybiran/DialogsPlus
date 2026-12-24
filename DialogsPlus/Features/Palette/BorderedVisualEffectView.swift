@@ -8,7 +8,7 @@ final class BorderedVisualEffectView: NSVisualEffectView {
 
   func updateBorderColor() {
     effectiveAppearance.performAsCurrentDrawingAppearance {
-      layer?.borderColor = NSColor.labelColor.withAlphaComponent(0.15).cgColor
+      layer?.borderColor = NSColor.labelColor.withAlphaComponent(.paletteBackdropBorderAlpha).cgColor
     }
   }
 }

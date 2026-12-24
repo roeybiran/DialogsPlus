@@ -36,7 +36,7 @@ final class MorphingPaletteController: NSObject, NSWindowDelegate {
     panel.isFloatingPanel = true
     panel.isOpaque = false
     panel.backgroundColor = .clear
-    panel.hasShadow = true
+    panel.hasShadow = Self.collapsedHasShadow
     panel.hidesOnDeactivate = false
     panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
 
@@ -51,26 +51,34 @@ final class MorphingPaletteController: NSObject, NSWindowDelegate {
       store?.send(.paletteResignedKey)
     }
 
+    let rootView = NSView(frame: NSRect(origin: .zero, size: MorphingPalettePositioner.buttonSize))
+    rootView.wantsLayer = true
+    rootView.autoresizingMask = [.width, .height]
+
     backdropView.material = .popover
     backdropView.blendingMode = .behindWindow
     backdropView.state = .active
     backdropView.wantsLayer = true
     backdropView.layer?.masksToBounds = true
     backdropView.layer?.cornerRadius = Self.collapsedCornerRadius
-    backdropView.layer?.borderWidth = 1
+    backdropView.layer?.borderWidth = .paletteBackdropBorderWidth
     backdropView.updateBorderColor()
     backdropView.autoresizingMask = [.width, .height]
+    backdropView.frame = rootView.bounds
+    backdropView.isHidden = true
 
-    triggerButtonView.frame = backdropView.bounds
+    triggerButtonView.frame = rootView.bounds
     triggerButtonView.autoresizingMask = [.width, .height]
-    backdropView.addSubview(triggerButtonView)
 
-    panel.contentView = backdropView
+    rootView.addSubview(backdropView)
+    rootView.addSubview(triggerButtonView)
+
+    panel.contentView = rootView
   }
 
   // MARK: Internal
 
-  func sync(dialogFrame: CGRect?, paletteStore: StoreOf<FolderPalette>?) {
+  func sync(dialogFrame: CGRect?, paletteStore: StoreOf<FolderPaletteFeature>?) {
     let effectiveFrame = dialogFrame ?? paletteStore?.dialog.frame
 
     guard let dialogRect = effectiveFrame else {
@@ -79,8 +87,8 @@ final class MorphingPaletteController: NSObject, NSWindowDelegate {
     }
 
     let dialogCenter = CGPoint(x: dialogRect.midX, y: dialogRect.midY)
-    let screen = NSScreen.screens.first { $0.frame.contains(dialogCenter) } ?? NSScreen.main
-    let visibleFrame = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+    let screen = screenClient.screens().first { $0.frame.contains(dialogCenter) } ?? screenClient.main()
+    let visibleFrame = screen?.visibleFrame ?? .fallbackScreenVisibleFrame
 
     let targetButtonFrame = MorphingPalettePositioner.buttonFrame(
       forDialogAppKitRect: dialogRect,
@@ -102,7 +110,7 @@ final class MorphingPaletteController: NSObject, NSWindowDelegate {
         panel.setFrame(targetButtonFrame, display: true)
         panel.orderFrontRegardless()
       } else if panel.frame != targetButtonFrame {
-        panel.animateFrame(targetButtonFrame, duration: 0.18)
+        panel.animateFrame(targetButtonFrame, duration: .buttonRepositionAnimationDuration)
       }
     }
   }
@@ -113,8 +121,10 @@ final class MorphingPaletteController: NSObject, NSWindowDelegate {
     activePaletteStore = nil
     paletteContentView?.removeFromSuperview()
     paletteContentView = nil
+    backdropView.isHidden = true
     triggerButtonView.isHidden = false
     backdropView.layer?.cornerRadius = Self.collapsedCornerRadius
+    panel.hasShadow = Self.collapsedHasShadow
     panel.allowBecomingKey = false
     if dimmerPanel.isVisible {
       dimmerPanel.orderOut(nil)
@@ -140,12 +150,19 @@ final class MorphingPaletteController: NSObject, NSWindowDelegate {
     if #available(macOS 26, *) {
       MorphingPalettePositioner.buttonSize.height / 2
     } else {
-      7
+      .paletteCollapsedLegacyCornerRadius
     }
 
-  private static let expandedCornerRadius: CGFloat = 12
+  private static let expandedCornerRadius = CGFloat.paletteExpandedCornerRadius
+  private static let collapsedHasShadow =
+    if #available(macOS 26, *) {
+      false
+    } else {
+      true
+    }
 
   @Dependency(\.nsEventClient) private var nsEventClient
+  @Dependency(\.screenClient) private var screenClient
 
   private let store: StoreOf<AppFeature>
   private let generalMenuButton: NSPopUpButton?
@@ -155,14 +172,14 @@ final class MorphingPaletteController: NSObject, NSWindowDelegate {
   private let triggerButtonView: TriggerButtonView
 
   private var paletteContentView: FolderPaletteContentView?
-  private var activePaletteStore: StoreOf<FolderPalette>?
+  private var activePaletteStore: StoreOf<FolderPaletteFeature>?
   private var outsideClickTask: Task<Void, Never>?
   private var animationGeneration: UInt64 = 0
   private var lastButtonFrame = CGRect(origin: .zero, size: MorphingPalettePositioner.buttonSize)
-  private var lastVisibleFrame = CGRect(x: 0, y: 0, width: 1440, height: 900)
+  private var lastVisibleFrame = CGRect.fallbackScreenVisibleFrame
 
   private func expand(
-    store paletteStore: StoreOf<FolderPalette>,
+    store paletteStore: StoreOf<FolderPaletteFeature>,
     from buttonFrame: CGRect,
     over dialogRect: CGRect,
     in visibleFrame: CGRect,
@@ -188,7 +205,9 @@ final class MorphingPaletteController: NSObject, NSWindowDelegate {
 
     activePaletteStore = paletteStore
     triggerButtonView.isHidden = true
+    backdropView.isHidden = false
     backdropView.layer?.cornerRadius = Self.expandedCornerRadius
+    panel.hasShadow = true
 
     panel.allowBecomingKey = true
     panel.makeKeyAndOrderFront(nil)
@@ -214,13 +233,13 @@ final class MorphingPaletteController: NSObject, NSWindowDelegate {
     dimmerPanel.order(.below, relativeTo: panel.windowNumber)
 
     NSAnimationContext.runAnimationGroup { context in
-      context.duration = 0.14
+      context.duration = .paletteExpandAnimationDuration
       context.timingFunction = MorphingPanel.easeOutTiming
       dimmerPanel.animator().alphaValue = 1
       contentView.animator().alphaValue = 1
     }
 
-    panel.animateFrame(targetFrame, duration: 0.14) { [weak self] in
+    panel.animateFrame(targetFrame, duration: .paletteExpandAnimationDuration) { [weak self] in
       guard let self, animationGeneration == generation, activePaletteStore != nil else { return }
       contentView.frame = backdropView.bounds
       contentView.autoresizingMask = [.width, .height]
@@ -243,7 +262,7 @@ final class MorphingPaletteController: NSObject, NSWindowDelegate {
 
     if dimmerPanel.isVisible {
       NSAnimationContext.runAnimationGroup { context in
-        context.duration = 0.13
+        context.duration = .paletteCollapseAnimationDuration
         context.timingFunction = MorphingPanel.easeOutTiming
         dimmerPanel.animator().alphaValue = 0
       } completionHandler: { [weak self] in
@@ -254,9 +273,11 @@ final class MorphingPaletteController: NSObject, NSWindowDelegate {
       }
     }
 
-    panel.animateFrame(buttonFrame, duration: 0.13) { [weak self] in
+    panel.animateFrame(buttonFrame, duration: .paletteCollapseAnimationDuration) { [weak self] in
       guard let self, animationGeneration == generation, activePaletteStore == nil else { return }
+      backdropView.isHidden = true
       triggerButtonView.isHidden = false
+      panel.hasShadow = Self.collapsedHasShadow
     }
   }
 

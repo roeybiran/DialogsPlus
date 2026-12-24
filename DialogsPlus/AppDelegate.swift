@@ -5,11 +5,11 @@ import PermissionsKit
 import RBMenuBarApp
 import SwiftUI
 
-final class AppDelegate: RBMenuBarAppDelegate<EmptyView, EmptyView> {
+final class AppDelegate: RBMenuBarAppDelegate<GeneralSettingsView, OnboardingView> {
 
   // MARK: Internal
 
-  override func makeRBMenuBarAppConfig() -> RBMenuBarAppConfig<EmptyView, EmptyView> {
+  override func makeRBMenuBarAppConfig() -> RBMenuBarAppConfig<GeneralSettingsView, OnboardingView> {
     let websiteURL = URL(string: "https://github.com/roeybiran/DialogsPlus")!
     return RBMenuBarAppConfig(
       statusItemImage: .named("StatusItem"),
@@ -26,7 +26,8 @@ final class AppDelegate: RBMenuBarAppDelegate<EmptyView, EmptyView> {
           url: URL(string: "https://github.com/pointfreeco/swift-composable-architecture")!,
         ),
       ],
-      onboarding: RBMenuBarAppConfig<EmptyView, EmptyView>.Onboarding(),
+      onboarding: RBMenuBarAppConfig.Onboarding(customView: OnboardingView()),
+      leadingGeneralSettingsView: GeneralSettingsView(),
       showsPreferredScreenSetting: false,
       showsInputSourceSetting: true,
     )

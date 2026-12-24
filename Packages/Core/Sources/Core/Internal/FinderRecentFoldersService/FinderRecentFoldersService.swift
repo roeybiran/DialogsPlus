@@ -26,7 +26,7 @@ actor FinderRecentFoldersService {
 
     let events = pathWatcherClient.events(
       paths: [preferencesDir],
-      latency: 0.5,
+      latency: .preferencesPathWatcherLatency,
       queue: nil,
       sinceWhen: nil,
       flags: nil,
