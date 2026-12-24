@@ -45,9 +45,9 @@ struct FinderWindowsService: Sendable {
   private static let openFoldersScriptSource = """
     tell application "Finder"
       set out to {}
-      repeat with w in every Finder window
+      repeat with w in (get every Finder window)
         try
-          set end of out to POSIX path of (target of w as alias)
+          set end of out to POSIX path of ((target of w) as alias)
         end try
       end repeat
       return out

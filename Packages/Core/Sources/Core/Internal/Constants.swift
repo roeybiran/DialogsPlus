@@ -23,6 +23,7 @@ let observedDialogNotifications: [AXNotification] = [
 ]
 
 extension Duration {
+  static let axNotificationCoalesceInterval = Self.milliseconds(16)
   static let axObserverRetryInterval = Self.milliseconds(250)
   static let axObserverRetryTimeout = Self.seconds(5)
   static let navigationPasteboardDelay = Self.milliseconds(25)

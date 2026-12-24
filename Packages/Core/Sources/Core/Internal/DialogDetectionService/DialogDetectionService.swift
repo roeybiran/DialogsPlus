@@ -17,6 +17,7 @@ actor DialogDetectionService<AXClient: AXClientProtocol, RunLoopClient: CFRunLoo
   deinit {
     watcherTask?.cancel()
     axTask?.cancel()
+    coalesceTask?.cancel()
   }
 
   // MARK: Internal
@@ -78,6 +79,7 @@ actor DialogDetectionService<AXClient: AXClientProtocol, RunLoopClient: CFRunLoo
   }
 
   @Dependency(\.appWatcherClient) private var appWatcherClient
+  @Dependency(\.continuousClock) private var continuousClock
   @Dependency(\.nsRunningApplicationClient) private var nsRunningApplicationClient
   @Dependency(\.nsWorkspaceClient) private var nsWorkspaceClient
   @Dependency(\.screenClient) private var screenClient
@@ -89,6 +91,8 @@ actor DialogDetectionService<AXClient: AXClientProtocol, RunLoopClient: CFRunLoo
   private var lastEmitted: ActiveDialog?
   private var watcherTask: Task<Void, Never>?
   private var axTask: Task<Void, Never>?
+  private var coalesceTask: Task<Void, Never>?
+  private var hasPendingNotification = false
   private var continuation: AsyncStream<ActiveDialog?>.Continuation?
 
   private func stop() {
@@ -96,6 +100,9 @@ actor DialogDetectionService<AXClient: AXClientProtocol, RunLoopClient: CFRunLoo
     watcherTask = nil
     axTask?.cancel()
     axTask = nil
+    coalesceTask?.cancel()
+    coalesceTask = nil
+    hasPendingNotification = false
     observedApp = nil
     lastEmitted = nil
     continuation = nil
@@ -148,7 +155,7 @@ actor DialogDetectionService<AXClient: AXClientProtocol, RunLoopClient: CFRunLoo
         }
         for try await _ in await axObserverManager.notifications(for: pid) {
           if Task.isCancelled { break }
-          await refresh()
+          await handleAXNotification()
         }
       } catch is CancellationError {
         return
@@ -156,6 +163,27 @@ actor DialogDetectionService<AXClient: AXClientProtocol, RunLoopClient: CFRunLoo
         dialogDetectionLogger
           .debug("AXObserver failed for \(appName, privacy: .public): \(error.localizedDescription, privacy: .public)")
       }
+    }
+  }
+
+  private func handleAXNotification() {
+    if coalesceTask == nil {
+      refresh()
+      let clock = continuousClock
+      coalesceTask = Task { [weak self] in
+        try? await clock.sleep(for: .axNotificationCoalesceInterval)
+        await self?.finishAXCoalesce()
+      }
+    } else {
+      hasPendingNotification = true
+    }
+  }
+
+  private func finishAXCoalesce() {
+    coalesceTask = nil
+    if hasPendingNotification {
+      hasPendingNotification = false
+      refresh()
     }
   }
 
@@ -207,8 +235,7 @@ actor DialogDetectionService<AXClient: AXClientProtocol, RunLoopClient: CFRunLoo
 
     let isDialogContainer =
       role == Role.sheet.rawValue
-        || (role == Role.window.rawValue
-          && (subrole == SubRole.dialog.rawValue || subrole == SubRole.standardWindow.rawValue))
+        || (role == Role.window.rawValue && subrole == SubRole.dialog.rawValue)
 
     guard isDialogContainer else {
       return nil

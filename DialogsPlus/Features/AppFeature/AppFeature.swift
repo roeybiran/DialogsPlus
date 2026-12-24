@@ -15,6 +15,7 @@ struct AppFeature {
     var floatingButtonDialogFrame: CGRect?
     var isAccessibilityGranted = false
     var isHotkeyActive = false
+    var isLoadingFinderWindows = false
     var palette: FolderPaletteFeature.State?
     var recentFolders = [FolderSearchResult]()
   }
@@ -41,6 +42,7 @@ struct AppFeature {
         state.activeDialog = snapshot.activeDialog
         state.recentFolders = snapshot.recentFolders
         state.finderWindows = snapshot.finderWindows
+        state.isLoadingFinderWindows = snapshot.isLoadingFinderWindows
         state.palette?.applySnapshot(snapshot)
 
         let shouldArm = state.activeDialog != nil || state.palette != nil
@@ -207,6 +209,7 @@ struct AppFeature {
       dialog: dialog,
       recentFolders: state.recentFolders,
       finderWindows: state.finderWindows,
+      isLoadingFinderWindows: state.isLoadingFinderWindows,
     )
     return .run { [coreServiceClient, hotKeyManagerClient, inputSourceServiceClient] _ in
       await hotKeyManagerClient.setIsEnabled(id: .TOGGLE_PALETTE, isEnabled: true)

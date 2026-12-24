@@ -53,11 +53,15 @@ nonisolated extension CGFloat {
   static let paletteCollapsedLegacyCornerRadius: Self = 7
   static let paletteDialogHorizontalInset: Self = 40
   static let paletteDialogVerticalInset: Self = 64
-  static let paletteEmptyLabelFontSize: Self = 12
   static let paletteExpandedCornerRadius: Self = 12
   static let paletteHeaderHeight: Self = 42
   static let paletteMinHeight: Self = 220
   static let paletteMinWidth: Self = 280
+  static let palettePlaceholderDescriptionFontSize: Self = 11.5
+  static let palettePlaceholderDescriptionMaxWidth: Self = 260
+  static let palettePlaceholderIconPointSize: Self = 28
+  static let palettePlaceholderStackSpacing: Self = 6
+  static let palettePlaceholderTitleFontSize: Self = 13
   static let paletteRowHeight: Self = 26
   static let paletteRowSpacing: Self = 1
   static let paletteScopeBarHeight: Self = 32

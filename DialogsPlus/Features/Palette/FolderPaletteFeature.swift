@@ -12,15 +12,22 @@ struct FolderPaletteFeature {
 
   enum Scope: String, CaseIterable, Equatable, Sendable {
     case recents = "Recents"
-    case finder = "Finder"
+    case finder = "Finder Windows"
     case search = "Search"
   }
 
   @ObservableState
   struct State: Equatable {
+    struct EmptyState: Equatable, Sendable {
+      let systemImage: String
+      let title: String
+      let description: String?
+    }
+
     let dialog: ActiveDialog
     var finderWindowFolders = [FolderSearchResult]()
     var homeDirectory = ""
+    var isLoadingFinderWindows = false
     var isSearching = false
     var query = ""
     var recentFolders = [FolderSearchResult]()
@@ -43,18 +50,40 @@ struct FolderPaletteFeature {
       return results.first
     }
 
-    var emptyMessage: String? {
+    var emptyState: EmptyState? {
       guard results.isEmpty else { return nil }
       if isSearching {
-        return selectedScope == .finder ? "Loading Finder windows…" : "Searching…"
+        return selectedScope == .finder
+          ? EmptyState(systemImage: "finder", title: "Loading Finder Windows…", description: nil)
+          : EmptyState(systemImage: "magnifyingglass", title: "Searching…", description: nil)
       }
       switch selectedScope {
       case .recents:
-        return "No recent folders"
+        return EmptyState(
+          systemImage: "clock",
+          title: "No Recent Folders",
+          description: "Folders you visit in Finder will appear here.",
+        )
+
       case .finder:
-        return "No open Finder windows"
+        return EmptyState(
+          systemImage: "finder",
+          title: "No Open Finder Windows",
+          description: "Open a Finder window to jump to its folder.",
+        )
+
       case .search:
-        return isSearchActive ? "No matching folders" : "Type to search folders…"
+        return isSearchActive
+          ? EmptyState(
+            systemImage: "magnifyingglass",
+            title: "No Results",
+            description: "Try a different folder name or path.",
+          )
+          : EmptyState(
+            systemImage: "magnifyingglass",
+            title: "Search Folders",
+            description: "Type a folder name or path like ~/Developer.",
+          )
       }
     }
 
@@ -110,6 +139,7 @@ struct FolderPaletteFeature {
     mutating func applySnapshot(_ snapshot: CoreSnapshot) {
       recentFolders = snapshot.recentFolders
       finderWindowFolders = snapshot.finderWindows
+      isLoadingFinderWindows = snapshot.isLoadingFinderWindows
       switch selectedScope {
       case .recents:
         results = IdentifiedArray(uniqueElements: snapshot.recentFolders)
@@ -117,7 +147,7 @@ struct FolderPaletteFeature {
 
       case .finder:
         results = IdentifiedArray(uniqueElements: snapshot.finderWindows)
-        isSearching = false
+        isSearching = snapshot.isLoadingFinderWindows
 
       case .search:
         let merged = Self.mergeWithRecentFolders(
@@ -225,7 +255,7 @@ struct FolderPaletteFeature {
 
         case .finder:
           state.query = ""
-          state.isSearching = false
+          state.isSearching = state.isLoadingFinderWindows
           state.results = IdentifiedArray(uniqueElements: state.finderWindowFolders)
           return cancelSearchEffect()
 
@@ -302,10 +332,12 @@ extension FolderPaletteFeature.State {
     dialog: ActiveDialog,
     recentFolders: [FolderSearchResult],
     finderWindows: [FolderSearchResult],
+    isLoadingFinderWindows: Bool = false,
   ) {
     self.dialog = dialog
     self.recentFolders = recentFolders
     finderWindowFolders = finderWindows
+    self.isLoadingFinderWindows = isLoadingFinderWindows
     results = IdentifiedArray(uniqueElements: recentFolders)
   }
 }

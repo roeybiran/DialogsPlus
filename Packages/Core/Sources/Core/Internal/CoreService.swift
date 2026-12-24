@@ -18,6 +18,7 @@ actor CoreService<AXClient: AXClientProtocol, RunLoopClient: CFRunLoopClientProt
 
   deinit {
     searchTask?.cancel()
+    finderWindowsTask?.cancel()
     for task in streamTasks {
       task.cancel()
     }
@@ -46,8 +47,6 @@ actor CoreService<AXClient: AXClientProtocol, RunLoopClient: CFRunLoopClientProt
       return stream
     }
 
-    state.finderWindows = finderWindowsService.openFolders()
-
     let dialogTask = Task { [weak self] in
       for await dialog in dialogUpdates {
         if Task.isCancelled { break }
@@ -75,6 +74,7 @@ actor CoreService<AXClient: AXClientProtocol, RunLoopClient: CFRunLoopClientProt
     }
 
     emitSnapshotIfChanged(force: true, ifSessionMatches: currentSessionID)
+    refreshFinderWindowsInBackground(sessionID: currentSessionID)
     return stream
   }
 
@@ -93,9 +93,10 @@ actor CoreService<AXClient: AXClientProtocol, RunLoopClient: CFRunLoopClientProt
 
     case .refresh:
       await dialogDetectionService.refresh()
-      await finderRecentFoldersService.refresh()
-      state.finderWindows = finderWindowsService.openFolders()
-      emitSnapshotIfChanged(ifSessionMatches: sessionID)
+      refreshFinderWindowsInBackground(sessionID: sessionID)
+      Task { [finderRecentFoldersService] in
+        await finderRecentFoldersService.refresh()
+      }
 
     case .searchFolders(let query):
       await startSearch(query: query)
@@ -110,6 +111,7 @@ actor CoreService<AXClient: AXClientProtocol, RunLoopClient: CFRunLoopClientProt
     var finderWindows = [FolderSearchResult]()
     var searchResults = [FolderSearchResult]()
     var isSearching = false
+    var isLoadingFinderWindows = false
     var lastEmittedSnapshot: CoreSnapshot?
   }
 
@@ -131,6 +133,7 @@ actor CoreService<AXClient: AXClientProtocol, RunLoopClient: CFRunLoopClientProt
   private var sessionID = 0
   private var searchGeneration = 0
   private var searchTask: Task<Void, Never>?
+  private var finderWindowsTask: Task<Void, Never>?
   private var streamTasks = [Task<Void, Never>]()
 
   private func navigate(dialog: ActiveDialog, to path: String) async {
@@ -263,16 +266,35 @@ actor CoreService<AXClient: AXClientProtocol, RunLoopClient: CFRunLoopClientProt
     emitSnapshotIfChanged(ifSessionMatches: sessionID)
   }
 
-  private func updateActiveDialog(_ dialog: ActiveDialog?, sessionID: Int) async {
+  private func updateActiveDialog(_ dialog: ActiveDialog?, sessionID: Int) {
     guard self.sessionID == sessionID else { return }
     let didOpenNewDialog = state.activeDialog == nil && dialog != nil
     state.activeDialog = dialog
-    if didOpenNewDialog {
-      state.finderWindows = finderWindowsService.openFolders()
-    }
     emitSnapshotIfChanged(ifSessionMatches: sessionID)
     if didOpenNewDialog {
-      await finderRecentFoldersService.refresh()
+      refreshFinderWindowsInBackground(sessionID: sessionID)
+      Task { [finderRecentFoldersService] in
+        await finderRecentFoldersService.refresh()
+      }
+    }
+  }
+
+  private func updateFinderWindows(_ folders: [FolderSearchResult], sessionID: Int) {
+    guard self.sessionID == sessionID else { return }
+    state.finderWindows = folders
+    state.isLoadingFinderWindows = false
+    emitSnapshotIfChanged(ifSessionMatches: sessionID)
+  }
+
+  private func refreshFinderWindowsInBackground(sessionID: Int) {
+    finderWindowsTask?.cancel()
+    state.isLoadingFinderWindows = true
+    emitSnapshotIfChanged(ifSessionMatches: sessionID)
+    let finderWindowsService = finderWindowsService
+    finderWindowsTask = Task.detached(priority: .utility) { [weak self] in
+      let folders = finderWindowsService.openFolders()
+      guard !Task.isCancelled else { return }
+      await self?.updateFinderWindows(folders, sessionID: sessionID)
     }
   }
 
@@ -290,6 +312,7 @@ actor CoreService<AXClient: AXClientProtocol, RunLoopClient: CFRunLoopClientProt
       finderWindows: state.finderWindows,
       searchResults: state.searchResults,
       isSearching: state.isSearching,
+      isLoadingFinderWindows: state.isLoadingFinderWindows,
     )
     if !force, snapshot == state.lastEmittedSnapshot {
       return
@@ -307,6 +330,8 @@ actor CoreService<AXClient: AXClientProtocol, RunLoopClient: CFRunLoopClientProt
   private func stopTasks() {
     searchTask?.cancel()
     searchTask = nil
+    finderWindowsTask?.cancel()
+    finderWindowsTask = nil
     for task in streamTasks {
       task.cancel()
     }

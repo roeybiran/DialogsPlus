@@ -102,7 +102,7 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDe
   private let searchScopeButton = NSButton()
   private let scrollView = NSScrollView()
   private let tableView = NSTableView()
-  private let emptyLabel = NSTextField(labelWithString: "")
+  private let placeholderView = PalettePlaceholderView()
 
   private var dataSource: NSTableViewDiffableDataSource<Int, FolderSearchResult>?
   private var observationToken: ObserveToken?
@@ -112,12 +112,9 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDe
     let scopeContainer = makeScopeBar()
     setupTableView()
 
-    emptyLabel.font = .systemFont(ofSize: .paletteEmptyLabelFontSize)
-    emptyLabel.textColor = .secondaryLabelColor
-    emptyLabel.alignment = .center
-    emptyLabel.isHidden = true
+    placeholderView.isHidden = true
 
-    for subview in [headerContainer, topDivider, scopeContainer, bottomDivider, scrollView, emptyLabel] {
+    for subview in [headerContainer, topDivider, scopeContainer, bottomDivider, scrollView, placeholderView] {
       subview.translatesAutoresizingMaskIntoConstraints = false
       addSubview(subview)
     }
@@ -146,8 +143,8 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDe
       scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
       scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
 
-      emptyLabel.centerXAnchor.constraint(equalTo: scrollView.centerXAnchor),
-      emptyLabel.centerYAnchor.constraint(equalTo: scrollView.centerYAnchor),
+      placeholderView.centerXAnchor.constraint(equalTo: scrollView.centerXAnchor),
+      placeholderView.centerYAnchor.constraint(equalTo: scrollView.centerYAnchor),
     ])
   }
 
@@ -347,10 +344,18 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDe
       dataSource?.apply(snapshot, animatingDifferences: false)
     }
 
-    let emptyMessage = store.emptyMessage
-    scrollView.isHidden = emptyMessage != nil
-    emptyLabel.isHidden = emptyMessage == nil
-    emptyLabel.stringValue = emptyMessage ?? ""
+    if let emptyState = store.emptyState {
+      scrollView.isHidden = true
+      placeholderView.isHidden = false
+      placeholderView.configure(
+        systemImage: emptyState.systemImage,
+        title: emptyState.title,
+        description: emptyState.description,
+      )
+    } else {
+      scrollView.isHidden = false
+      placeholderView.isHidden = true
+    }
 
     if let selectedRow = store.selectedRow {
       let selectionChanged = tableView.selectedRow != selectedRow
