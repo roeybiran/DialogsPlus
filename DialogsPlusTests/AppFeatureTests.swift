@@ -21,6 +21,7 @@ struct AppFeatureTests {
       $0.coreServiceClient.performCommand = { command in
         commands.withValue { $0.append(command) }
       }
+      $0.hotKeyManagerClient.setIsEnabled = { _, _ in }
       $0.inputSourceServiceClient.activatePreferredSource = {
         inputSourceEvents.withValue { $0.append("activate") }
       }
@@ -35,7 +36,7 @@ struct AppFeatureTests {
     }
 
     await store.send(.hotkeyTriggered) {
-      $0.palette = FolderPalette.State(dialog: dialog, recentFolders: [recent], finderWindows: [])
+      $0.palette = FolderPaletteFeature.State(dialog: dialog, recentFolders: [recent], finderWindows: [])
     }
 
     await store.send(.hotkeyTriggered) {
@@ -55,7 +56,7 @@ struct AppFeatureTests {
     let commands = LockIsolated<[CoreCommand]>([])
 
     var initialState = AppFeature.State(activeDialog: dialog)
-    initialState.palette = FolderPalette.State(
+    initialState.palette = FolderPaletteFeature.State(
       dialog: dialog,
       results: [folder],
     )
@@ -66,6 +67,7 @@ struct AppFeatureTests {
       $0.coreServiceClient.performCommand = { command in
         commands.withValue { $0.append(command) }
       }
+      $0.hotKeyManagerClient.setIsEnabled = { _, _ in }
       $0.inputSourceServiceClient.restorePreviousSource = { }
     }
 
@@ -90,7 +92,7 @@ struct AppFeatureTests {
     let commands = LockIsolated<[CoreCommand]>([])
 
     var initialState = AppFeature.State(activeDialog: dialog)
-    initialState.palette = FolderPalette.State(dialog: dialog)
+    initialState.palette = FolderPaletteFeature.State(dialog: dialog)
 
     let store = TestStore(initialState: initialState) {
       AppFeature()
@@ -99,6 +101,7 @@ struct AppFeatureTests {
       $0.coreServiceClient.performCommand = { command in
         commands.withValue { $0.append(command) }
       }
+      $0.hotKeyManagerClient.setIsEnabled = { _, _ in }
     }
 
     await store.send(.palette(.queryChanged("dev"))) {
@@ -134,18 +137,22 @@ struct AppFeatureTests {
     let commands = LockIsolated<[CoreCommand]>([])
 
     var initialState = AppFeature.State(activeDialog: dialog, recentFolders: [recent])
-    initialState.palette = FolderPalette.State(dialog: dialog, recentFolders: [recent], finderWindows: [])
+    initialState.palette = FolderPaletteFeature.State(dialog: dialog, recentFolders: [recent], finderWindows: [])
 
     let store = TestStore(initialState: initialState) {
       AppFeature()
     } withDependencies: {
       $0.continuousClock = clock
+      $0.fileManagerClient.homeDirectoryForCurrentUser = { URL(fileURLWithPath: "/Users/roey") }
       $0.coreServiceClient.performCommand = { command in
         commands.withValue { $0.append(command) }
       }
+      $0.hotKeyManagerClient.setIsEnabled = { _, _ in }
     }
 
-    await store.send(.palette(.onAppear))
+    await store.send(.palette(.onAppear)) {
+      $0.palette?.homeDirectory = "/Users/roey"
+    }
     #expect(commands.value == [.cancelSearch])
 
     await store.send(.palette(.queryChanged("dev"))) {
@@ -190,6 +197,7 @@ struct AppFeatureTests {
     } withDependencies: {
       $0.continuousClock = clock
       $0.coreServiceClient.performCommand = { _ in }
+      $0.hotKeyManagerClient.setIsEnabled = { _, _ in }
       $0.inputSourceServiceClient.activatePreferredSource = { }
       $0.inputSourceServiceClient.restorePreviousSource = { }
     }
@@ -214,7 +222,7 @@ struct AppFeatureTests {
     }
 
     await store.send(.floatingButtonTapped) {
-      $0.palette = FolderPalette.State(dialog: movedTwice, recentFolders: [], finderWindows: [])
+      $0.palette = FolderPaletteFeature.State(dialog: movedTwice, recentFolders: [], finderWindows: [])
     }
 
     await store.send(.paletteResignedKey) {
@@ -231,9 +239,9 @@ struct AppFeatureTests {
     ]
 
     let store = TestStore(
-      initialState: FolderPalette.State(dialog: dialog, recentFolders: [], finderWindows: finderFolders)
+      initialState: FolderPaletteFeature.State(dialog: dialog, recentFolders: [], finderWindows: finderFolders)
     ) {
-      FolderPalette()
+      FolderPaletteFeature()
     } withDependencies: {
       $0.coreServiceClient.performCommand = { _ in }
     }

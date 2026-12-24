@@ -2,7 +2,7 @@ import AppKit
 import Clocks
 import Dependencies
 import DependenciesTestSupport
-import Foundation
+@preconcurrency import Foundation
 import RBKit
 import Testing
 @testable import Core
@@ -13,11 +13,11 @@ struct FolderSearchTests {
 
   @Test
   func `ranks exact, prefix, word-boundary, and substring matches in order`() async {
-    let items = [
-      SpotlightFolderItem(path: "/Users/test/myplusdir", name: "myplusdir", lastUsedDate: nil),
-      SpotlightFolderItem(path: "/Users/test/my-plus", name: "my-plus", lastUsedDate: nil),
-      SpotlightFolderItem(path: "/Users/test/plus-tools", name: "plus-tools", lastUsedDate: nil),
-      SpotlightFolderItem(path: "/Users/test/Plus", name: "Plus", lastUsedDate: nil),
+    let items: [(String, String, Date?)] = [
+      ("/Users/test/myplusdir", "myplusdir", nil),
+      ("/Users/test/my-plus", "my-plus", nil),
+      ("/Users/test/plus-tools", "plus-tools", nil),
+      ("/Users/test/Plus", "Plus", nil),
     ]
 
     let ranked = await searchWithStubbedSpotlight(query: "plus", items: items)
@@ -26,9 +26,9 @@ struct FolderSearchTests {
 
   @Test
   func `demotes low-signal paths like Library and node_modules`() async {
-    let items = [
-      SpotlightFolderItem(path: "/Users/test/Library/Caches/dev", name: "dev", lastUsedDate: Date()),
-      SpotlightFolderItem(path: "/Users/test/dev", name: "dev", lastUsedDate: nil),
+    let items: [(String, String, Date?)] = [
+      ("/Users/test/Library/Caches/dev", "dev", Date()),
+      ("/Users/test/dev", "dev", nil),
     ]
 
     let ranked = await searchWithStubbedSpotlight(query: "dev", items: items)
@@ -39,9 +39,9 @@ struct FolderSearchTests {
   func `deduplicates standardized paths and keeps newer date`() async {
     let older = Date(timeIntervalSince1970: 100)
     let newer = Date(timeIntervalSince1970: 200)
-    let items = [
-      SpotlightFolderItem(path: "/Users/test/Projects", name: "Projects", lastUsedDate: older),
-      SpotlightFolderItem(path: "/Users/test/Projects/", name: "Projects", lastUsedDate: newer),
+    let items: [(String, String, Date?)] = [
+      ("/Users/test/Projects", "Projects", older),
+      ("/Users/test/Projects/", "Projects", newer),
     ]
 
     let ranked = await searchWithStubbedSpotlight(query: "proj", items: items)
@@ -138,70 +138,32 @@ struct FolderSearchTests {
   }
 
   @Test
-  func `finder windows service reads open windows, filters non-dirs, and deduplicates`() async {
+  func `finder windows service reads open windows, filters non-dirs, and deduplicates`() {
     let validDirs: Set = [
       "/Users/roey/Developer/DialogsPlus",
       "/Users/roey/Desktop",
     ]
-    let axClient = AXClientMock()
-    let runLoopClient = CFRunLoopClientMock()
-    let appElement = UIElementMock(id: "finder")
-    let win1 = UIElementMock(id: "win1")
-    let win2 = UIElementMock(id: "win2")
-    let win3 = UIElementMock(id: "win3")
-    let win4 = UIElementMock(id: "win4")
-
-    let docByWindow: [UIElementMock: String] = [
-      win1: "file:///Users/roey/Developer/DialogsPlus/",
-      win2: "file:///Users/roey/Desktop/notes.txt",
-      win3: "file:///Users/roey/Desktop/",
-      win4: "file:///Users/roey/Developer/DialogsPlus",
+    let returnedPaths = [
+      "/Users/roey/Developer/DialogsPlus/",
+      "/Users/roey/Desktop/notes.txt",
+      "/Users/roey/Desktop/",
+      "/Users/roey/Developer/DialogsPlus",
     ]
 
-    axClient._application = { _ in appElement }
-    axClient._getAXValueTypeID = { AXValueGetTypeID() }
-    axClient._observerCreate = { _, _, _ in .apiDisabled }
-    axClient._attributeValue = { element, attribute, outValue in
-      if element == appElement, attribute as String == AttributeName.windows.rawValue {
-        outValue.pointee = [win1, win2, win3, win4] as CFArray
-        return .success
-      }
-      if attribute as String == AttributeName.document.rawValue, let doc = docByWindow[element] {
-        outValue.pointee = doc as CFString
-        return .success
-      }
-      return .attributeUnsupported
-    }
-    axClient._attributeValueMultiple = { _, attributes, _, outValues in
-      let names = (attributes as? [String]) ?? []
-      let values: [AnyObject] = names.map { name in
-        switch name {
-        case AttributeName.role.rawValue:
-          Role.window.rawValue as CFString
-        case AttributeName.subrole.rawValue:
-          SubRole.standardWindow.rawValue as CFString
-        case AttributeName.identifier.rawValue:
-          "FinderWindow" as CFString
-        default:
-          NSNull()
-        }
-      }
-      outValues.pointee = values as CFArray
-      return .success
-    }
-
-    let folders = await withDependencies {
-      $0.continuousClock = ImmediateClock()
-      $0.appWatcherClient.events = { AsyncStream { $0.finish() } }
+    let folders = withDependencies {
       $0.nsRunningApplicationClient.runningApplications = { _ in [NSRunningApplication.current] }
+      $0.nsAppleScriptClient.executeAndReturnError = { _, _ in
+        let list = NSAppleEventDescriptor.list()
+        for (index, path) in returnedPaths.enumerated() {
+          list.insert(NSAppleEventDescriptor(string: path), at: index + 1)
+        }
+        return list
+      }
       $0.urlClient.resourceValues = { url, _ in
         URLResourceValuesWrapper(isDirectory: validDirs.contains(url.path))
       }
     } operation: {
-      let service = FinderWindowsService(axClient: axClient, runLoopClient: runLoopClient)
-      let stream = await service.start()
-      var iterator = stream.makeAsyncIterator()
-      return await iterator.next() ?? []
+      FinderWindowsService().openFolders()
     }
 
     #expect(folders.map(\.path) == [
@@ -213,25 +175,55 @@ struct FolderSearchTests {
 
   // MARK: Private
 
+  private final class StubMetadataItem: NSMetadataItem {
+
+    // MARK: Lifecycle
+
+    init(path: String, name: String, lastUsedDate: Date?) {
+      values = [
+        NSMetadataItemPathKey: path,
+        NSMetadataItemDisplayNameKey: name,
+        NSMetadataItemLastUsedDateKey: lastUsedDate as Any,
+      ]
+      super.init()
+    }
+
+    // MARK: Internal
+
+    override func value(forAttribute key: String) -> Any? {
+      values[key]
+    }
+
+    // MARK: Private
+
+    private let values: [String: Any]
+  }
+
   private func searchWithStubbedSpotlight(
     query: String,
-    items: [SpotlightFolderItem],
+    items: [(path: String, name: String, lastUsedDate: Date?)],
   ) async -> [FolderSearchResult] {
-    await withDependencies {
+    let center = NotificationCenter()
+    return await withDependencies {
       $0.fileManagerClient.homeDirectoryForCurrentUser = { URL(fileURLWithPath: "/Users/test") }
-      $0.spotlightQueryClient.searchFolders = { _ in
-        AsyncStream { continuation in
-          continuation.yield(SpotlightQueryUpdate(items: items, isFinished: true))
-          continuation.finish()
+      $0.notificationCenter = center
+      $0.nsMetadataQueryClient.disableUpdates = { _ in }
+      $0.nsMetadataQueryClient.enableUpdates = { _ in }
+      $0.nsMetadataQueryClient.stop = { _ in }
+      $0.nsMetadataQueryClient.results = { _ in
+        items.map {
+          StubMetadataItem(path: $0.path, name: $0.name, lastUsedDate: $0.lastUsedDate)
         }
+      }
+      $0.nsMetadataQueryClient.start = { metadataQuery in
+        center.post(name: .NSMetadataQueryDidFinishGathering, object: metadataQuery)
+        return true
       }
     } operation: {
       let service = SpotlightService()
-      var received = [FolderSearchResult]()
-      for await update in await service.search(query) {
-        received = update.results
-      }
-      return received
+      let stream = await service.search(query)
+      var iterator = stream.makeAsyncIterator()
+      return await iterator.next()?.results ?? []
     }
   }
 }
