@@ -49,6 +49,7 @@ final class AppDelegate: RBMenuBarAppDelegate<GeneralSettingsView, OnboardingVie
     store.send(.didFinishLaunching)
   }
 
+  @objc
   func applicationWillTerminate(_: Notification) {
     observationToken?.cancel()
     observationToken = nil
