@@ -19,6 +19,7 @@ nonisolated extension Duration {
 }
 
 nonisolated extension TimeInterval {
+  static let BUTTON_APPEAR_ANIMATION_DURATION: Self = 0.2
   static let BUTTON_REPOSITION_ANIMATION_DURATION: Self = 0.18
   static let PALETTE_COLLAPSE_ANIMATION_DURATION: Self = 0.16
   static let PALETTE_EXPAND_ANIMATION_DURATION: Self = 0.18
@@ -80,6 +81,9 @@ nonisolated extension CGFloat {
   static let PALETTE_SECTION_HEADER_ICON_SIZE: Self = 13
   static let PALETTE_SECTION_HEADER_ICON_SPACING: Self = 5
   static let PALETTE_TOOLBAR_OFFSET: Self = 48
+  static let TRIGGER_BUTTON_APPEAR_INITIAL_SCALE: Self = 0.72
+  static let TRIGGER_BUTTON_APPEAR_SPRING_DAMPING: Self = 26
+  static let TRIGGER_BUTTON_APPEAR_SPRING_STIFFNESS: Self = 380
   static let TRIGGER_BUTTON_HOVER_ALPHA: Self = 0.08
   static let TRIGGER_BUTTON_ICON_SIZE: Self = 20
   static let TRIGGER_BUTTON_RIGHT_INSET: Self = 12

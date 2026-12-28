@@ -134,11 +134,7 @@ final class MorphingPaletteController: NSObject, NSWindowDelegate {
           collapseImmediately(to: targetButtonFrame)
         }
       } else if !panel.isVisible {
-        backdropView.isHidden = true
-        triggerButtonView.isHidden = false
-        triggerButtonView.alphaValue = 1
-        panel.setFrame(targetButtonFrame, display: true)
-        panel.orderFrontRegardless()
+        showTriggerButton(at: targetButtonFrame)
       } else if panel.frame != targetButtonFrame {
         panel.animateFrame(targetButtonFrame, duration: .BUTTON_REPOSITION_ANIMATION_DURATION)
       }
@@ -158,6 +154,8 @@ final class MorphingPaletteController: NSObject, NSWindowDelegate {
     backdropView.layer?.cornerRadius = Self.collapsedCornerRadius
     triggerButtonView.isHidden = false
     triggerButtonView.alphaValue = 1
+    triggerButtonView.layer?.removeAnimation(forKey: "appearScale")
+    panel.alphaValue = 1
     panel.allowBecomingKey = false
     if dimmerPanel.isVisible {
       dimmerPanel.orderOut(nil)
@@ -189,6 +187,7 @@ final class MorphingPaletteController: NSObject, NSWindowDelegate {
   private static let expandedCornerRadius = CGFloat.PALETTE_EXPANDED_CORNER_RADIUS
 
   @Dependency(\.nsEventClient) private var nsEventClient
+  @Dependency(\.nsWorkspaceClient) private var nsWorkspaceClient
   @Dependency(\.screenClient) private var screenClient
 
   private let store: StoreOf<AppFeature>
@@ -206,6 +205,16 @@ final class MorphingPaletteController: NSObject, NSWindowDelegate {
   private var lastButtonFrame = CGRect(origin: .zero, size: MorphingPalettePositioner.buttonSize)
   private var lastVisibleFrame = CGRect.FALLBACK_SCREEN_VISIBLE_FRAME
 
+  private static func centeredScaleTransform(_ scale: CGFloat, size: CGSize) -> CATransform3D {
+    let centerX = size.width / 2
+    let centerY = size.height / 2
+    var transform = CATransform3DIdentity
+    transform = CATransform3DTranslate(transform, centerX, centerY, 0)
+    transform = CATransform3DScale(transform, scale, scale, 1)
+    transform = CATransform3DTranslate(transform, -centerX, -centerY, 0)
+    return transform
+  }
+
   private func expand(
     store paletteStore: StoreOf<FolderPaletteFeature>,
     from buttonFrame: CGRect,
@@ -219,6 +228,8 @@ final class MorphingPaletteController: NSObject, NSWindowDelegate {
     if !panel.isVisible {
       panel.setFrame(buttonFrame, display: false)
     }
+    triggerButtonView.layer?.removeAnimation(forKey: "appearScale")
+    panel.alphaValue = 1
 
     animationGeneration &+= 1
     let generation = animationGeneration
@@ -376,6 +387,37 @@ final class MorphingPaletteController: NSObject, NSWindowDelegate {
       backdropView.alphaValue = 1
       triggerButtonView.isHidden = false
       triggerButtonView.alphaValue = 1
+    }
+  }
+
+  private func showTriggerButton(at targetButtonFrame: CGRect) {
+    backdropView.isHidden = true
+    triggerButtonView.isHidden = false
+    triggerButtonView.alphaValue = 1
+    triggerButtonView.layer?.removeAnimation(forKey: "appearScale")
+
+    panel.alphaValue = 0
+    panel.setFrame(targetButtonFrame, display: true)
+    panel.orderFrontRegardless()
+
+    if !nsWorkspaceClient.accessibilityDisplayShouldReduceMotion(), let layer = triggerButtonView.layer {
+      let spring = CASpringAnimation(keyPath: "transform")
+      spring.fromValue = Self.centeredScaleTransform(
+        .TRIGGER_BUTTON_APPEAR_INITIAL_SCALE,
+        size: MorphingPalettePositioner.buttonSize,
+      )
+      spring.toValue = CATransform3DIdentity
+      spring.stiffness = .TRIGGER_BUTTON_APPEAR_SPRING_STIFFNESS
+      spring.damping = .TRIGGER_BUTTON_APPEAR_SPRING_DAMPING
+      spring.duration = spring.settlingDuration
+      layer.transform = CATransform3DIdentity
+      layer.add(spring, forKey: "appearScale")
+    }
+
+    NSAnimationContext.runAnimationGroup { context in
+      context.duration = .BUTTON_APPEAR_ANIMATION_DURATION
+      context.timingFunction = MorphingPanel.easeOutTiming
+      panel.animator().alphaValue = 1
     }
   }
 
