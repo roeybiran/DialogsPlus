@@ -8,17 +8,29 @@ final class FolderSectionHeaderCellView: NSTableCellView {
     super.init(frame: .zero)
     self.identifier = identifier
 
-    titleLabel.font = .systemFont(ofSize: .paletteSectionHeaderFontSize, weight: .semibold)
+    iconView.imageScaling = .scaleProportionallyDown
+    iconView.translatesAutoresizingMaskIntoConstraints = false
+
+    titleLabel.font = .systemFont(ofSize: .PALETTE_SECTION_HEADER_FONT_SIZE, weight: .semibold)
     titleLabel.textColor = .secondaryLabelColor
     titleLabel.lineBreakMode = .byTruncatingTail
     titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-    addSubview(titleLabel)
+    let stackView = NSStackView(views: [iconView, titleLabel])
+    stackView.orientation = .horizontal
+    stackView.alignment = .centerY
+    stackView.spacing = .PALETTE_SECTION_HEADER_ICON_SPACING
+    stackView.translatesAutoresizingMaskIntoConstraints = false
+
+    addSubview(stackView)
 
     NSLayoutConstraint.activate([
-      titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: .paletteCellHorizontalPadding),
-      titleLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -.paletteCellHorizontalPadding),
-      titleLabel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -.paletteSectionHeaderBottomPadding),
+      iconView.widthAnchor.constraint(equalToConstant: .PALETTE_SECTION_HEADER_ICON_SIZE),
+      iconView.heightAnchor.constraint(equalToConstant: .PALETTE_SECTION_HEADER_ICON_SIZE),
+
+      stackView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: .PALETTE_CELL_HORIZONTAL_PADDING),
+      stackView.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -.PALETTE_CELL_HORIZONTAL_PADDING),
+      stackView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -.PALETTE_SECTION_HEADER_BOTTOM_PADDING),
     ])
   }
 
@@ -29,11 +41,14 @@ final class FolderSectionHeaderCellView: NSTableCellView {
 
   // MARK: Internal
 
-  func configure(title: String) {
+  func configure(title: String, icon: NSImage? = nil) {
     titleLabel.stringValue = title
+    iconView.image = icon
+    iconView.isHidden = icon == nil
   }
 
   // MARK: Private
 
+  private let iconView = NSImageView()
   private let titleLabel = NSTextField(labelWithString: "")
 }

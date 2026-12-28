@@ -8,7 +8,7 @@ struct FinderWindowsService: Sendable {
 
   func openFolders() -> [FolderSearchResult] {
     guard
-      !nsRunningApplicationClient.runningApplications(withBundleIdentifier: "com.apple.finder").isEmpty,
+      !nsRunningApplicationClient.runningApplications(withBundleIdentifier: .FINDER_BUNDLE_ID).isEmpty,
       let script = NSAppleScript(source: Self.openFoldersScriptSource)
     else {
       return []

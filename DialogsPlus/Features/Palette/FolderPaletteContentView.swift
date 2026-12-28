@@ -31,9 +31,9 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDe
 
   // MARK: Internal
 
-  nonisolated static let preferredSize = CGSize.palettePreferredSize
-  static let rowHeight = CGFloat.paletteRowHeight
-  static let rowSpacing = CGFloat.paletteRowSpacing
+  nonisolated static let preferredSize = CGSize.PALETTE_PREFERRED_SIZE
+  static let rowHeight = CGFloat.PALETTE_ROW_HEIGHT
+  static let rowSpacing = CGFloat.PALETTE_ROW_SPACING
 
   func focusSearchField() {
     window?.makeFirstResponder(searchField)
@@ -76,7 +76,7 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDe
   }
 
   func tableView(_: NSTableView, heightOfRow row: Int) -> CGFloat {
-    dataSource?.itemIdentifier(forRow: row) == nil ? .paletteSectionHeaderHeight : Self.rowHeight
+    dataSource?.itemIdentifier(forRow: row) == nil ? .PALETTE_SECTION_HEADER_HEIGHT : Self.rowHeight
   }
 
   // MARK: Private
@@ -95,7 +95,7 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDe
   private let searchField = NSTextField()
   private let closeButton = NSButton()
   private let topDivider = NSBox.separator()
-  private let scrollView = NSScrollView()
+  private let scrollView = FadingOverlayScrollView()
   private let tableView = NSTableView()
 
   private var dataSource: NSTableViewDiffableDataSource<FolderPaletteFeature.Section, FolderPaletteFeature.Row>?
@@ -103,6 +103,10 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDe
   private var lastRenderedSections = [FolderPaletteFeature.SectionGroup]()
   private var lastRenderedShowsNoResults = false
   private var lastRenderedQuery = ""
+
+  private lazy var finderIcon: NSImage? = nsWorkspaceClient
+    .urlForApplication(withBundleIdentifier: .FINDER_BUNDLE_ID)
+    .map { nsWorkspaceClient.icon(forFile: $0.path) }
 
   private func setupViews() {
     let headerContainer = makeSearchHeader()
@@ -117,7 +121,7 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDe
       headerContainer.topAnchor.constraint(equalTo: topAnchor),
       headerContainer.leadingAnchor.constraint(equalTo: leadingAnchor),
       headerContainer.trailingAnchor.constraint(equalTo: trailingAnchor),
-      headerContainer.heightAnchor.constraint(equalToConstant: .paletteHeaderHeight),
+      headerContainer.heightAnchor.constraint(equalToConstant: .PALETTE_HEADER_HEIGHT),
 
       topDivider.topAnchor.constraint(equalTo: headerContainer.bottomAnchor),
       topDivider.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -134,12 +138,12 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDe
     let container = NSView()
 
     searchIconView.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: "Search")
-    searchIconView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: .paletteSearchIconPointSize, weight: .medium)
+    searchIconView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: .PALETTE_SEARCH_ICON_POINT_SIZE, weight: .medium)
     searchIconView.contentTintColor = .secondaryLabelColor
     searchIconView.translatesAutoresizingMaskIntoConstraints = false
 
     searchField.placeholderString = "Go to Folder"
-    searchField.font = .systemFont(ofSize: .paletteSearchFieldFontSize)
+    searchField.font = .systemFont(ofSize: .PALETTE_SEARCH_FIELD_FONT_SIZE)
     searchField.isBordered = false
     searchField.drawsBackground = false
     searchField.focusRingType = .none
@@ -149,7 +153,7 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDe
     searchField.translatesAutoresizingMaskIntoConstraints = false
 
     closeButton.image = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "Close")
-    closeButton.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: .paletteSearchIconPointSize, weight: .regular)
+    closeButton.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: .PALETTE_SEARCH_ICON_POINT_SIZE, weight: .regular)
     closeButton.contentTintColor = .secondaryLabelColor
     closeButton.isBordered = false
     closeButton.bezelStyle = .inline
@@ -165,16 +169,16 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDe
     var constraints: [NSLayoutConstraint] = [
       searchIconView.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 13),
       searchIconView.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-      searchIconView.widthAnchor.constraint(equalToConstant: .paletteSearchIconSize),
-      searchIconView.heightAnchor.constraint(equalToConstant: .paletteSearchIconSize),
+      searchIconView.widthAnchor.constraint(equalToConstant: .PALETTE_SEARCH_ICON_SIZE),
+      searchIconView.heightAnchor.constraint(equalToConstant: .PALETTE_SEARCH_ICON_SIZE),
 
       searchField.leadingAnchor.constraint(equalTo: searchIconView.trailingAnchor, constant: 8),
       searchField.centerYAnchor.constraint(equalTo: container.centerYAnchor),
       searchField.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -6),
 
       closeButton.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-      closeButton.widthAnchor.constraint(equalToConstant: .paletteCloseButtonSize),
-      closeButton.heightAnchor.constraint(equalToConstant: .paletteCloseButtonSize),
+      closeButton.widthAnchor.constraint(equalToConstant: .PALETTE_CLOSE_BUTTON_SIZE),
+      closeButton.heightAnchor.constraint(equalToConstant: .PALETTE_CLOSE_BUTTON_SIZE),
     ]
 
     if let popUpButton {
@@ -250,7 +254,6 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDe
 
     scrollView.documentView = tableView
     scrollView.drawsBackground = false
-    scrollView.scrollerStyle = .overlay
     scrollView.hasVerticalScroller = true
     scrollView.autohidesScrollers = true
   }
@@ -263,7 +266,7 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDe
     let header =
       (tableView.makeView(withIdentifier: Self.headerIdentifier, owner: self) as? FolderSectionHeaderCellView)
         ?? FolderSectionHeaderCellView(identifier: Self.headerIdentifier)
-    header.configure(title: section.rawValue)
+    header.configure(title: section.rawValue, icon: section.showsFinderIcon ? finderIcon : nil)
     return header
   }
 

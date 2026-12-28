@@ -21,12 +21,12 @@ actor FinderRecentFoldersService {
 
     let preferencesDir = fileManagerClient
       .homeDirectoryForCurrentUser()
-      .appendingPathComponent("Library/Preferences")
+      .appendingPathComponent(.PREFERENCES_RELATIVE_PATH)
       .path
 
     let events = pathWatcherClient.events(
       paths: [preferencesDir],
-      latency: .preferencesPathWatcherLatency,
+      latency: .PREFERENCES_PATH_WATCHER_LATENCY,
       queue: nil,
       sinceWhen: nil,
       flags: nil,
@@ -36,7 +36,7 @@ actor FinderRecentFoldersService {
       do {
         for try await batch in events {
           if Task.isCancelled { break }
-          if batch.contains(where: { $0.path.hasSuffix("com.apple.finder.plist") }) {
+          if batch.contains(where: { $0.path.hasSuffix(.FINDER_PREFERENCES_FILENAME) }) {
             await self?.refresh()
           }
         }
@@ -78,22 +78,19 @@ actor FinderRecentFoldersService {
   }
 
   private func readRecentFolders() -> [FolderSearchResult] {
-    let finderBundleID = "com.apple.finder" as CFString
-    _ = cfPreferencesClient.appSynchronize(applicationID: finderBundleID)
+    let bundleID = String.FINDER_BUNDLE_ID as CFString
+    _ = cfPreferencesClient.appSynchronize(applicationID: bundleID)
 
     let rawBookmarks =
-      (cfPreferencesClient.copyAppValue(key: "FXRecentFolders" as CFString, applicationID: finderBundleID) as? [[String: Any]])
-        ?? []
-    let historyPaths =
-      (cfPreferencesClient.copyAppValue(key: "GoToFieldHistory" as CFString, applicationID: finderBundleID) as? [String])
-        ?? []
-    let homeDirectory = fileManagerClient.homeDirectoryForCurrentUser().path
+      (cfPreferencesClient
+        .copyAppValue(key: String.FINDER_RECENT_FOLDERS_KEY as CFString, applicationID: bundleID) as? [[String: Any]])
+      ?? []
 
     var results = [FolderSearchResult]()
     var seen = Set<String>()
 
     for entry in rawBookmarks {
-      guard let data = entry["file-bookmark"] as? Data else { continue }
+      guard let data = entry[.FINDER_BOOKMARK_KEY] as? Data else { continue }
       var isStale = false
       guard
         let resolvedURL = try? urlClient.resolvingBookmarkData(
@@ -107,17 +104,8 @@ actor FinderRecentFoldersService {
       guard isDirectory(atPath: standardized), seen.insert(standardized).inserted else { continue }
 
       let fallbackName = standardized == "/" ? "/" : (standardized as NSString).lastPathComponent
-      let entryName = entry["name"] as? String
+      let entryName = entry[.FINDER_BOOKMARK_NAME_KEY] as? String
       let name = (entryName?.isEmpty == false ? entryName : nil) ?? fallbackName
-      results.append(FolderSearchResult(path: standardized, name: name))
-    }
-
-    for rawPath in historyPaths {
-      let expanded = expandTilde(rawPath, homeDirectory: homeDirectory)
-      let standardized = (expanded as NSString).standardizingPath
-      guard isDirectory(atPath: standardized), seen.insert(standardized).inserted else { continue }
-
-      let name = standardized == "/" ? "/" : (standardized as NSString).lastPathComponent
       results.append(FolderSearchResult(path: standardized, name: name))
     }
 
@@ -126,15 +114,5 @@ actor FinderRecentFoldersService {
 
   private func isDirectory(atPath path: String) -> Bool {
     (try? urlClient.resourceValues(url: URL(fileURLWithPath: path), keys: [.isDirectoryKey]).isDirectory) == true
-  }
-
-  private func expandTilde(_ path: String, homeDirectory: String) -> String {
-    if path == "~" {
-      return homeDirectory
-    }
-    if path.hasPrefix("~/") {
-      return homeDirectory + String(path.dropFirst())
-    }
-    return path
   }
 }

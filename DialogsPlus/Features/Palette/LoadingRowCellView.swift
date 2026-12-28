@@ -12,7 +12,7 @@ final class LoadingRowCellView: NSTableCellView {
     spinner.controlSize = .mini
     spinner.translatesAutoresizingMaskIntoConstraints = false
 
-    label.font = .systemFont(ofSize: .paletteCellNameFontSize)
+    label.font = .systemFont(ofSize: .PALETTE_CELL_NAME_FONT_SIZE)
     label.textColor = .secondaryLabelColor
     label.lineBreakMode = .byTruncatingTail
     label.translatesAutoresizingMaskIntoConstraints = false
@@ -21,11 +21,11 @@ final class LoadingRowCellView: NSTableCellView {
     addSubview(label)
 
     NSLayoutConstraint.activate([
-      spinner.leadingAnchor.constraint(equalTo: leadingAnchor, constant: .paletteCellHorizontalPadding),
+      spinner.leadingAnchor.constraint(equalTo: leadingAnchor, constant: .PALETTE_CELL_HORIZONTAL_PADDING),
       spinner.centerYAnchor.constraint(equalTo: centerYAnchor),
 
-      label.leadingAnchor.constraint(equalTo: spinner.trailingAnchor, constant: .paletteCellIconSpacing),
-      label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -.paletteCellHorizontalPadding),
+      label.leadingAnchor.constraint(equalTo: spinner.trailingAnchor, constant: .PALETTE_CELL_ICON_SPACING),
+      label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -.PALETTE_CELL_HORIZONTAL_PADDING),
       label.centerYAnchor.constraint(equalTo: centerYAnchor),
     ])
   }

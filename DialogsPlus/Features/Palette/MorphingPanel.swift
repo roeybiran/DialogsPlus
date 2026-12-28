@@ -23,7 +23,7 @@ final class MorphingPanel: NSPanel {
   }
 
   override func animationResizeTime(_: NSRect) -> TimeInterval {
-    .panelDefaultAnimationDuration
+    .PANEL_DEFAULT_ANIMATION_DURATION
   }
 
   override func animation(forKey key: NSAnimatablePropertyKey) -> Any? {
@@ -36,7 +36,7 @@ final class MorphingPanel: NSPanel {
 
   func animateFrame(
     _ targetFrame: NSRect,
-    duration: TimeInterval = .panelDefaultAnimationDuration,
+    duration: TimeInterval = .PANEL_DEFAULT_ANIMATION_DURATION,
     completion: (@MainActor () -> Void)? = nil,
   ) {
     NSAnimationContext.runAnimationGroup { context in

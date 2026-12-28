@@ -16,7 +16,7 @@ actor SpotlightService {
     let home = fileManagerClient.homeDirectoryForCurrentUser().path
 
     if Self.isDirectPathQuery(trimmed) {
-      let resolved = resolveDirectPath(query: trimmed, homeDirectory: home, limit: .spotlightResultLimit)
+      let resolved = resolveDirectPath(query: trimmed, homeDirectory: home, limit: .SPOTLIGHT_RESULT_LIMIT)
       return AsyncStream { continuation in
         continuation.yield((results: resolved, isFinished: true))
         continuation.finish()
@@ -24,7 +24,7 @@ actor SpotlightService {
     }
 
     let cutoff: Date? = trimmed.isEmpty
-      ? (calendar.date(byAdding: .day, value: .spotlightRecentCutoffDays, to: now) ?? now)
+      ? (calendar.date(byAdding: .day, value: .SPOTLIGHT_RECENT_CUTOFF_DAYS, to: now) ?? now)
       : nil
     let notificationCenter = notificationCenter
     let nsMetadataQueryClient = nsMetadataQueryClient
@@ -39,8 +39,8 @@ actor SpotlightService {
         let rawResults = nsMetadataQueryClient.results(query: query)
         nsMetadataQueryClient.enableUpdates(query: query)
         let items = (rawResults as? [NSMetadataItem]) ?? []
-        let candidates = Self.extractFolders(from: items, maxCount: .spotlightMaxExtractedItems)
-        let ranked = Self.rank(candidates, for: trimmed, limit: .spotlightResultLimit)
+        let candidates = Self.extractItems(from: items, maxCount: .SPOTLIGHT_MAX_EXTRACTED_ITEMS)
+        let ranked = Self.rank(candidates, for: trimmed, limit: .SPOTLIGHT_RESULT_LIMIT)
         continuation.yield((results: ranked, isFinished: isFinished))
       }
 
@@ -90,18 +90,14 @@ actor SpotlightService {
   private static func makePredicate(for queryText: String, cutoff: Date?) -> NSPredicate {
     if queryText.isEmpty, let cutoff {
       return NSPredicate(
-        format: "%K == %@ AND %K >= %@",
-        NSMetadataItemContentTypeKey,
-        "public.folder",
+        format: "%K >= %@",
         NSMetadataItemLastUsedDateKey,
         cutoff as NSDate,
       )
     }
 
     return NSPredicate(
-      format: "%K == %@ AND (%K CONTAINS[cd] %@ OR %K CONTAINS[cd] %@)",
-      NSMetadataItemContentTypeKey,
-      "public.folder",
+      format: "%K CONTAINS[cd] %@ OR %K CONTAINS[cd] %@",
       NSMetadataItemDisplayNameKey,
       queryText,
       NSMetadataItemFSNameKey,
@@ -110,7 +106,7 @@ actor SpotlightService {
   }
 
   @MainActor
-  private static func extractFolders(from items: [NSMetadataItem], maxCount: Int) -> [FolderSearchResult] {
+  private static func extractItems(from items: [NSMetadataItem], maxCount: Int) -> [FolderSearchResult] {
     items.prefix(maxCount).compactMap { item in
       guard let path = item.value(forAttribute: NSMetadataItemPathKey) as? String else {
         return nil
@@ -170,7 +166,7 @@ actor SpotlightService {
   }
 
   private static func score(_ result: FolderSearchResult, normalizedQuery: String) -> Int {
-    var penalty = isLowSignalPath(result.path) ? Int.spotlightLowSignalPathPenalty : 0
+    var penalty = isLowSignalPath(result.path) ? Int.SPOTLIGHT_LOW_SIGNAL_PATH_PENALTY : 0
 
     guard !normalizedQuery.isEmpty else {
       return penalty
@@ -199,10 +195,7 @@ actor SpotlightService {
   }
 
   private static func isLowSignalPath(_ path: String) -> Bool {
-    path.contains("/.")
-      || path.contains("/Library/")
-      || path.contains("/node_modules/")
-      || path.contains("/DerivedData/")
+    LOW_SIGNAL_PATH_SEGMENTS.contains { path.contains($0) }
   }
 
   private static func pathDepth(_ path: String) -> Int {
@@ -221,9 +214,9 @@ actor SpotlightService {
     var results = [FolderSearchResult]()
     var seen = Set<String>()
 
-    let isExpandedDir =
-      (try? urlClient.resourceValues(url: URL(fileURLWithPath: expanded), keys: [.isDirectoryKey]).isDirectory) == true
-    if isExpandedDir {
+    let expandedExists =
+      (try? urlClient.resourceValues(url: URL(fileURLWithPath: expanded), keys: [.isDirectoryKey])) != nil
+    if expandedExists {
       let standardized = (expanded as NSString).standardizingPath
       let name = standardized == "/" ? "/" : (standardized as NSString).lastPathComponent
       results.append(FolderSearchResult(path: standardized, name: name))
@@ -244,20 +237,18 @@ actor SpotlightService {
     let contents =
       (try? fileManagerClient.contentsOfDirectory(
         url: dirURL,
-        keys: [.isDirectoryKey, .isPackageKey],
+        keys: nil,
         options: namePrefix.hasPrefix(".") ? [] : [.skipsHiddenFiles],
       )) ?? []
 
-    let matchingSubdirs = contents
+    let matchingEntries = contents
       .filter { url in
-        let values = try? urlClient.resourceValues(url: url, keys: [.isDirectoryKey, .isPackageKey])
-        guard values?.isDirectory == true, values?.isPackage != true else { return false }
         if namePrefix.isEmpty { return true }
         return url.lastPathComponent.lowercased().hasPrefix(namePrefix)
       }
       .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
 
-    for url in matchingSubdirs {
+    for url in matchingEntries {
       guard results.count < limit else { break }
       let standardized = (url.path as NSString).standardizingPath
       guard seen.insert(standardized).inserted else { continue }

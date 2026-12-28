@@ -11,10 +11,19 @@ struct FolderPaletteFeature {
   // MARK: Internal
 
   enum Section: String, CaseIterable, Hashable, Sendable {
-    case recents = "Recents"
-    case finderWindows = "Finder Windows"
+    case recents = "Recent Folders"
+    case finderWindows = "Windows"
     case search = "Spotlight"
     case noResults = ""
+
+    var showsFinderIcon: Bool {
+      switch self {
+      case .recents, .finderWindows:
+        true
+      case .search, .noResults:
+        false
+      }
+    }
   }
 
   enum Row: Hashable, Sendable {
@@ -84,20 +93,20 @@ struct FolderPaletteFeature {
     }
 
     var preferredPaletteHeight: CGFloat {
-      let headerAndDivider = CGFloat.paletteHeaderHeight + .paletteDividerHeight
+      let headerAndDivider = CGFloat.PALETTE_HEADER_HEIGHT + .PALETTE_DIVIDER_HEIGHT
       let listHeight: CGFloat
       if showsNoResultsRow {
-        listHeight = .paletteRowHeight + .paletteInsetTableVerticalPadding
+        listHeight = .PALETTE_ROW_HEIGHT + .PALETTE_INSET_TABLE_VERTICAL_PADDING
       } else {
         let rowCount = sections.reduce(0) { $0 + $1.rows.count }
-        let sectionSpacing = CGFloat(max(0, sections.count - 1)) * .paletteSectionGroupSpacing
+        let sectionSpacing = CGFloat(max(0, sections.count - 1)) * .PALETTE_SECTION_GROUP_SPACING
         listHeight =
-          CGFloat(sections.count) * (.paletteSectionHeaderHeight + .paletteRowSpacing)
-            + CGFloat(rowCount) * (.paletteRowHeight + .paletteRowSpacing)
+          CGFloat(sections.count) * (.PALETTE_SECTION_HEADER_HEIGHT + .PALETTE_ROW_SPACING)
+            + CGFloat(rowCount) * (.PALETTE_ROW_HEIGHT + .PALETTE_ROW_SPACING)
             + sectionSpacing
-            + .paletteInsetTableVerticalPadding
+            + .PALETTE_INSET_TABLE_VERTICAL_PADDING
       }
-      return min(CGSize.palettePreferredSize.height, max(.paletteMinHeight, headerAndDivider + listHeight))
+      return min(CGSize.PALETTE_PREFERRED_SIZE.height, max(.PALETTE_MIN_HEIGHT, headerAndDivider + listHeight))
     }
 
     static func filterWithFuzzyKit(
@@ -113,7 +122,7 @@ struct FolderPaletteFeature {
         .enumerated()
         .compactMap { index, folder -> (index: Int, rank: Double, folder: FolderSearchResult)? in
           let nameRank = folder.name.rank(for: trimmed).rank
-          let pathRank = folder.path.rank(for: trimmed).rank * .fuzzyPathRankWeight
+          let pathRank = folder.path.rank(for: trimmed).rank * .FUZZY_PATH_RANK_WEIGHT
           let bestRank = max(nameRank, pathRank)
           guard bestRank > 0 else { return nil }
           return (index: index, rank: bestRank, folder: folder)
@@ -340,7 +349,7 @@ struct FolderPaletteFeature {
     let query = state.query
     return .run { [continuousClock, coreServiceClient] _ in
       if !isDirectPath {
-        try await continuousClock.sleep(for: .searchDebounceInterval)
+        try await continuousClock.sleep(for: .SEARCH_DEBOUNCE_INTERVAL)
       }
       await coreServiceClient.performCommand(command: .searchFolders(query: query))
     }

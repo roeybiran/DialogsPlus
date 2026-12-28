@@ -8,7 +8,7 @@ final class NoResultsCellView: NSTableCellView {
     super.init(frame: .zero)
     self.identifier = identifier
 
-    label.font = .systemFont(ofSize: .paletteCellNameFontSize)
+    label.font = .systemFont(ofSize: .PALETTE_CELL_NAME_FONT_SIZE)
     label.textColor = .secondaryLabelColor
     label.alignment = .center
     label.lineBreakMode = .byTruncatingTail
@@ -17,8 +17,8 @@ final class NoResultsCellView: NSTableCellView {
     addSubview(label)
 
     NSLayoutConstraint.activate([
-      label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: .paletteCellHorizontalPadding),
-      label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -.paletteCellHorizontalPadding),
+      label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: .PALETTE_CELL_HORIZONTAL_PADDING),
+      label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -.PALETTE_CELL_HORIZONTAL_PADDING),
       label.centerYAnchor.constraint(equalTo: centerYAnchor),
     ])
   }

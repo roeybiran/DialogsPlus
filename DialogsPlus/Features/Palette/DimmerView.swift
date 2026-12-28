@@ -8,8 +8,8 @@ final class DimmerView: NSView {
     self.onTap = onTap
     super.init(frame: .zero)
     wantsLayer = true
-    layer?.backgroundColor = NSColor.black.withAlphaComponent(.dimmerAlpha).cgColor
-    layer?.cornerRadius = .dimmerCornerRadius
+    layer?.backgroundColor = NSColor.black.withAlphaComponent(.DIMMER_ALPHA).cgColor
+    layer?.cornerRadius = .DIMMER_CORNER_RADIUS
     layer?.masksToBounds = true
   }
 

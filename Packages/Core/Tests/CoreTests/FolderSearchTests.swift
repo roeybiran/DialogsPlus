@@ -50,15 +50,17 @@ struct FolderSearchTests {
   }
 
   @Test
-  func `direct path search expands tilde and lists matching subdirectories`() async throws {
+  func `direct path search expands tilde and lists matching files and folders`() async throws {
     let tempHome = FileManager.default.temporaryDirectory
       .appendingPathComponent("DialogsPlusTests-\(UUID().uuidString)")
     let alphaDir = tempHome.appendingPathComponent("Alpha")
     let alpineDir = tempHome.appendingPathComponent("Alpine")
+    let alphabetFile = tempHome.appendingPathComponent("Alphabet.txt")
     let betaDir = tempHome.appendingPathComponent("Beta")
 
     try FileManager.default.createDirectory(at: alphaDir, withIntermediateDirectories: true)
     try FileManager.default.createDirectory(at: alpineDir, withIntermediateDirectories: true)
+    try Data("hi".utf8).write(to: alphabetFile)
     try FileManager.default.createDirectory(at: betaDir, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: tempHome) }
 
@@ -79,17 +81,18 @@ struct FolderSearchTests {
       return received
     }
 
-    #expect(results.map(\.name) == ["Alpha", "Alpine"])
+    #expect(results.map(\.name) == ["Alpha", "Alphabet.txt", "Alpine"])
   }
 
   @Test
-  func `finder recent folders service prioritizes bookmarks, filters non-dirs, and deduplicates`() async {
+  func `finder recent folders service resolves bookmarks, filters non-dirs, and deduplicates`() async {
     let bookmarkA = Data("a".utf8)
     let bookmarkB = Data("b".utf8)
+    let bookmarkFile = Data("f".utf8)
+    let bookmarkDuplicate = Data("d".utf8)
     let validDirs: Set = [
       "/Users/roey/Desktop",
       "/Users/roey/Developer",
-      "/Users/roey/Downloads",
     ]
 
     let folders = await withDependencies {
@@ -101,14 +104,9 @@ struct FolderSearchTests {
         case "FXRecentFolders":
           [
             ["name": "Desktop", "file-bookmark": bookmarkA],
+            ["name": "image.png", "file-bookmark": bookmarkFile],
             ["name": "Developer", "file-bookmark": bookmarkB],
-          ] as CFArray
-
-        case "GoToFieldHistory":
-          [
-            "~/Developer",
-            "/Users/roey/Downloads/image.png",
-            "~/Downloads",
+            ["name": "Desktop", "file-bookmark": bookmarkDuplicate],
           ] as CFArray
 
         default:
@@ -118,6 +116,8 @@ struct FolderSearchTests {
       $0.urlClient.resolvingBookmarkData = { data, _, _, _ in
         if data == bookmarkA { return URL(fileURLWithPath: "/Users/roey/Desktop") }
         if data == bookmarkB { return URL(fileURLWithPath: "/Users/roey/Developer") }
+        if data == bookmarkFile { return URL(fileURLWithPath: "/Users/roey/Downloads/image.png") }
+        if data == bookmarkDuplicate { return URL(fileURLWithPath: "/Users/roey/Desktop/") }
         throw NSError(domain: NSCocoaErrorDomain, code: NSFileReadNoSuchFileError)
       }
       $0.urlClient.resourceValues = { url, _ in
@@ -133,7 +133,6 @@ struct FolderSearchTests {
     #expect(folders.map(\.path) == [
       "/Users/roey/Desktop",
       "/Users/roey/Developer",
-      "/Users/roey/Downloads",
     ])
   }
 

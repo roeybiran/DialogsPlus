@@ -33,8 +33,8 @@ final class TriggerButtonView: NSView {
       NSLayoutConstraint.activate([
         iconView.centerXAnchor.constraint(equalTo: contentContainer.centerXAnchor),
         iconView.centerYAnchor.constraint(equalTo: contentContainer.centerYAnchor),
-        iconView.widthAnchor.constraint(equalToConstant: .triggerButtonIconSize),
-        iconView.heightAnchor.constraint(equalToConstant: .triggerButtonIconSize),
+        iconView.widthAnchor.constraint(equalToConstant: .TRIGGER_BUTTON_ICON_SIZE),
+        iconView.heightAnchor.constraint(equalToConstant: .TRIGGER_BUTTON_ICON_SIZE),
       ])
     } else {
       let fallback = BorderedVisualEffectView(frame: bounds)
@@ -44,7 +44,7 @@ final class TriggerButtonView: NSView {
       fallback.wantsLayer = true
       fallback.layer?.masksToBounds = true
       fallback.layer?.cornerRadius = MorphingPalettePositioner.buttonSize.height / 2
-      fallback.layer?.borderWidth = .paletteBackdropBorderWidth
+      fallback.layer?.borderWidth = .PALETTE_BACKDROP_BORDER_WIDTH
       fallback.updateBorderColor()
       fallback.autoresizingMask = [.width, .height]
       addSubview(fallback)
@@ -59,8 +59,8 @@ final class TriggerButtonView: NSView {
       NSLayoutConstraint.activate([
         iconView.centerXAnchor.constraint(equalTo: centerXAnchor),
         iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
-        iconView.widthAnchor.constraint(equalToConstant: .triggerButtonIconSize),
-        iconView.heightAnchor.constraint(equalToConstant: .triggerButtonIconSize),
+        iconView.widthAnchor.constraint(equalToConstant: .TRIGGER_BUTTON_ICON_SIZE),
+        iconView.heightAnchor.constraint(equalToConstant: .TRIGGER_BUTTON_ICON_SIZE),
       ])
     }
   }
@@ -89,7 +89,7 @@ final class TriggerButtonView: NSView {
 
   override func mouseEntered(with _: NSEvent) {
     if #unavailable(macOS 27) {
-      hoverOverlayView.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(.triggerButtonHoverAlpha).cgColor
+      hoverOverlayView.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(.TRIGGER_BUTTON_HOVER_ALPHA).cgColor
     }
   }
 

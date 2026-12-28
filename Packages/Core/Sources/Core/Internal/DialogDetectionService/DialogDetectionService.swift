@@ -122,7 +122,7 @@ actor DialogDetectionService<AXClient: AXClientProtocol, RunLoopClient: CFRunLoo
       return
     }
 
-    let name = app.localizedName ?? "Unknown"
+    let name = app.localizedName ?? .UNKNOWN_APP_NAME
     let next = ObservedApp(pid: pid, name: name)
     if observedApp != next {
       observedApp = next
@@ -146,11 +146,11 @@ actor DialogDetectionService<AXClient: AXClientProtocol, RunLoopClient: CFRunLoo
     axTask = Task { [weak self] in
       guard let self else { return }
       do {
-        try await withRetryingOnAXTimeout(retryingEvery: .axObserverRetryInterval, until: .axObserverRetryTimeout) {
+        try await withRetryingOnAXTimeout(retryingEvery: .AX_OBSERVER_RETRY_INTERVAL, until: .AX_OBSERVER_RETRY_TIMEOUT) {
           try await self.axObserverManager.createObserver(process: pid)
         }
         let appElement = axClient.application(pid: pid)
-        for notification in observedDialogNotifications {
+        for notification in OBSERVED_DIALOG_NOTIFICATIONS {
           try? await axObserverManager.add(notification: notification, to: pid, element: appElement)
         }
         for try await _ in await axObserverManager.notifications(for: pid) {
@@ -160,7 +160,7 @@ actor DialogDetectionService<AXClient: AXClientProtocol, RunLoopClient: CFRunLoo
       } catch is CancellationError {
         return
       } catch {
-        dialogDetectionLogger
+        DIALOG_DETECTION_LOGGER
           .debug("AXObserver failed for \(appName, privacy: .public): \(error.localizedDescription, privacy: .public)")
       }
     }
@@ -171,7 +171,7 @@ actor DialogDetectionService<AXClient: AXClientProtocol, RunLoopClient: CFRunLoo
       refresh()
       let clock = continuousClock
       coalesceTask = Task { [weak self] in
-        try? await clock.sleep(for: .axNotificationCoalesceInterval)
+        try? await clock.sleep(for: .AX_NOTIFICATION_COALESCE_INTERVAL)
         await self?.finishAXCoalesce()
       }
     } else {
@@ -198,7 +198,7 @@ actor DialogDetectionService<AXClient: AXClientProtocol, RunLoopClient: CFRunLoo
 
     if candidates.isEmpty {
       let windows = (try? axClient.attributeValue(element: appElement, for: axClient.windows)) ?? []
-      for window in windows.prefix(.maxFallbackDialogWindows) {
+      for window in windows.prefix(.MAX_FALLBACK_DIALOG_WINDOWS) {
         candidates.append(contentsOf: attachedSheets(of: window))
         candidates.append(window)
       }
@@ -219,16 +219,16 @@ actor DialogDetectionService<AXClient: AXClientProtocol, RunLoopClient: CFRunLoo
     return nil
   }
 
-  private func classify(_ element: AXClient.UIElement, maxNodes: Int = .maxDialogInspectionNodes) -> DialogKind? {
+  private func classify(_ element: AXClient.UIElement, maxNodes: Int = .MAX_DIALOG_INSPECTION_NODES) -> DialogKind? {
     let (role, subrole, identifier) =
       (try? axClient.attributeValue(element: element, for: .role, .subrole, .identifier))
         ?? (nil, nil, nil)
 
     if let identifier {
-      if openPanelIdentifiers.contains(identifier) {
+      if OPEN_PANEL_IDENTIFIERS.contains(identifier) {
         return .open
       }
-      if savePanelIdentifiers.contains(identifier) {
+      if SAVE_PANEL_IDENTIFIERS.contains(identifier) {
         return .save
       }
     }
@@ -278,14 +278,14 @@ actor DialogDetectionService<AXClient: AXClientProtocol, RunLoopClient: CFRunLoo
       buttonTitles.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
     )
 
-    guard !normalizedButtons.isDisjoint(with: cancelButtonTitles) else {
+    guard !normalizedButtons.isDisjoint(with: CANCEL_BUTTON_TITLES) else {
       return nil
     }
 
-    if !normalizedButtons.isDisjoint(with: saveActionButtonTitles) {
+    if !normalizedButtons.isDisjoint(with: SAVE_ACTION_BUTTON_TITLES) {
       return .save
     }
-    if !normalizedButtons.isDisjoint(with: openActionButtonTitles) {
+    if !normalizedButtons.isDisjoint(with: OPEN_ACTION_BUTTON_TITLES) {
       return .open
     }
 
@@ -320,11 +320,11 @@ actor DialogDetectionService<AXClient: AXClientProtocol, RunLoopClient: CFRunLoo
     lastEmitted = newDialog
 
     if let newDialog {
-      dialogDetectionLogger.info(
+      DIALOG_DETECTION_LOGGER.info(
         "Detected \(newDialog.kind.rawValue, privacy: .public) dialog in \(newDialog.appName, privacy: .public) (pid \(newDialog.pid))"
       )
     } else {
-      dialogDetectionLogger.debug("No active Open/Save dialog")
+      DIALOG_DETECTION_LOGGER.debug("No active Open/Save dialog")
     }
     continuation?.yield(newDialog)
   }

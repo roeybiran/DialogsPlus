@@ -30,16 +30,16 @@ final class FolderResultCellView: NSTableCellView {
     addSubview(pathLabel)
 
     NSLayoutConstraint.activate([
-      iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: .paletteCellHorizontalPadding),
+      iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: .PALETTE_CELL_HORIZONTAL_PADDING),
       iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
-      iconView.widthAnchor.constraint(equalToConstant: .paletteCellIconSize),
-      iconView.heightAnchor.constraint(equalToConstant: .paletteCellIconSize),
+      iconView.widthAnchor.constraint(equalToConstant: .PALETTE_CELL_ICON_SIZE),
+      iconView.heightAnchor.constraint(equalToConstant: .PALETTE_CELL_ICON_SIZE),
 
-      nameLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: .paletteCellIconSpacing),
+      nameLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: .PALETTE_CELL_ICON_SPACING),
       nameLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
 
-      pathLabel.leadingAnchor.constraint(greaterThanOrEqualTo: nameLabel.trailingAnchor, constant: .paletteCellPathSpacing),
-      pathLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -.paletteCellHorizontalPadding),
+      pathLabel.leadingAnchor.constraint(greaterThanOrEqualTo: nameLabel.trailingAnchor, constant: .PALETTE_CELL_PATH_SPACING),
+      pathLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -.PALETTE_CELL_HORIZONTAL_PADDING),
       pathLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
     ])
   }
@@ -79,10 +79,10 @@ final class FolderResultCellView: NSTableCellView {
 
   // MARK: Private
 
-  private static let nameFont = NSFont.systemFont(ofSize: .paletteCellNameFontSize, weight: .regular)
-  private static let nameHighlightFont = NSFont.systemFont(ofSize: .paletteCellNameFontSize, weight: .bold)
-  private static let pathFont = NSFont.systemFont(ofSize: .paletteCellPathFontSize, weight: .regular)
-  private static let pathHighlightFont = NSFont.systemFont(ofSize: .paletteCellPathFontSize, weight: .bold)
+  private static let nameFont = NSFont.systemFont(ofSize: .PALETTE_CELL_NAME_FONT_SIZE, weight: .regular)
+  private static let nameHighlightFont = NSFont.systemFont(ofSize: .PALETTE_CELL_NAME_FONT_SIZE, weight: .bold)
+  private static let pathFont = NSFont.systemFont(ofSize: .PALETTE_CELL_PATH_FONT_SIZE, weight: .regular)
+  private static let pathHighlightFont = NSFont.systemFont(ofSize: .PALETTE_CELL_PATH_FONT_SIZE, weight: .bold)
 
   private static let nameParagraphStyle: NSParagraphStyle = {
     let style = NSMutableParagraphStyle()

@@ -35,7 +35,7 @@ struct AppFeature {
     case permissionGranted
   }
 
-  static let buttonPositionCoalesceInterval = Duration.buttonPositionCoalesceInterval
+  static let BUTTON_POSITION_COALESCE_INTERVAL = Duration.BUTTON_POSITION_COALESCE_INTERVAL
 
   var body: some Reducer<State, Action> {
     Reduce { state, action in
@@ -64,7 +64,7 @@ struct AppFeature {
         state.isAccessibilityGranted = axClient.isProcessTrusted(usePrompt: false)
         let hotKeySetupEffect = Effect<Action>.run { [hotKeyManagerClient] _ in
           await hotKeyManagerClient.registerDefaults(defaults: [
-            .TOGGLE_PALETTE: .defaultTogglePalette
+            .TOGGLE_PALETTE: .DEFAULT_TOGGLE_PALETTE
           ])
           await hotKeyManagerClient.start()
           await hotKeyManagerClient.setIsEnabled(id: .TOGGLE_PALETTE, isEnabled: false)
@@ -86,7 +86,7 @@ struct AppFeature {
           hotKeySetupEffect,
           inputSourceEffect,
           .run { [axClient, continuousClock] send in
-            for await _ in continuousClock.timer(interval: .accessibilityPermissionPollInterval) {
+            for await _ in continuousClock.timer(interval: .ACCESSIBILITY_PERMISSION_POLL_INTERVAL) {
               if axClient.isProcessTrusted(usePrompt: false) {
                 await send(.permissionGranted)
                 return
@@ -227,7 +227,7 @@ struct AppFeature {
     }
     return .run { [nsEventClient] send in
       for await event in await nsEventClient.globalEvents(mask: [.keyDown]) {
-        if case .key(let keyEvent) = event.eventType, keyEvent.keyCode == .escapeKeyCode {
+        if case .key(let keyEvent) = event.eventType, keyEvent.keyCode == .ESCAPE_KEY_CODE {
           await send(.escapePressedWhileDialogActive)
           return
         }
@@ -302,7 +302,7 @@ struct AppFeature {
 
     let targetFrame = newDialog.frame
     return .run { [continuousClock] send in
-      try await continuousClock.sleep(for: Self.buttonPositionCoalesceInterval)
+      try await continuousClock.sleep(for: Self.BUTTON_POSITION_COALESCE_INTERVAL)
       await send(.floatingButtonPositionCoalesced(targetFrame))
     }
     .cancellable(id: CancelID.buttonPositionCoalesce, cancelInFlight: true)

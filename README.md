@@ -17,7 +17,7 @@ In **macOS Monterey (macOS 12)**, Apple finally upgraded `⇧⌘G` (*Go to Folde
 ## Features
 
 - **Dialog-scoped shortcut &amp; floating button**: Defaults to `⇧⌘G` (customizable in Settings) and only activates when a macOS Open or Save dialog is visible — passes through untouched everywhere else. Also floats a subtle Liquid Glass trigger button on the dialog that morphs directly into the palette.
-- **Recents**: Opens straight to your recent Finder folders (`FXRecentFolders` + `GoToFieldHistory`).
+- **Recents**: Opens straight to your recent Finder folders (`FXRecentFolders`).
 - **Finder Windows**: Jump directly to any folder currently open in Finder.
 - **Mac-wide Spotlight search**: Start typing to search folders across your Mac via Spotlight, with direct `/` and `~` path completion still supported.
 - **Keyboard-first**: `⌃⇥` / `⌃⇧⇥` to cycle tabs, `↑` / `↓` and `↵` to jump, `Esc` (or clicking outside) to dismiss.
@@ -36,6 +36,21 @@ In **macOS Monterey (macOS 12)**, Apple finally upgraded `⇧⌘G` (*Go to Folde
 - [ ] Favorites
 - [ ] Per-app default folders
 - [ ] Signing, notarization, Sparkle updates, and Homebrew cask
+
+## Potential Finder Preference Keys (`com.apple.finder`)
+
+Currently DialogsPlus reads `FXRecentFolders` to mirror Finder's **Go → Recent Folders** menu. Other keys in `~/Library/Preferences/com.apple.finder.plist` of potential interest for future features:
+
+| Key | Type | Notes |
+| --- | --- | --- |
+| `GoToFieldHistory` | `[String]` | Recent paths submitted in Finder's *Go to Folder* (`⇧⌘G`) popover |
+| `GoToField` | `String` | Most recent path entered in Finder's *Go to Folder* sheet |
+| `RecentMoveAndCopyDestinations` | `[String]` (`file://` URLs) | Last 10 folders files were moved or copied into |
+| `NSOSPLastRootDirectory` | `Data` (bookmark) | Last root directory used by Finder in an Open/Save panel |
+| `NewWindowTargetPath` | `String` (`file://` URL) | User's configured default Finder new-window folder |
+| `SGTRecentFileSearches` | `[Dictionary]` | Recent Finder Spotlight searches |
+| `FavoriteTagNames` | `[String]` | Finder favorite tags |
+| `FXConnectToLastURL` | `String` | Last connected network server URL |
 
 ## Development
 

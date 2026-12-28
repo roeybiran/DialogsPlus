@@ -115,8 +115,6 @@ actor CoreService<AXClient: AXClientProtocol, RunLoopClient: CFRunLoopClientProt
     var lastEmittedSnapshot: CoreSnapshot?
   }
 
-  private let logger = Logger(subsystem: "DialogsPlus", category: "CoreService")
-
   @Dependency(\.cgEventClient) private var cgEventClient
   @Dependency(\.continuousClock) private var continuousClock
   @Dependency(\.nsApplicationClient) private var nsApplicationClient
@@ -138,27 +136,27 @@ actor CoreService<AXClient: AXClientProtocol, RunLoopClient: CFRunLoopClientProt
 
   private func navigate(dialog: ActiveDialog, to path: String) async {
     guard let app = nsRunningApplicationClient.initWithPID(dialog.pid), !app.isTerminated else {
-      logger.warning("Target app pid \(dialog.pid) is no longer running")
+      CORE_SERVICE_LOGGER.warning("Target app pid \(dialog.pid) is no longer running")
       return
     }
 
     await reactivateApp(pid: dialog.pid)
-    try? await continuousClock.sleep(for: .navigationReactivationDelay)
+    try? await continuousClock.sleep(for: .NAVIGATION_REACTIVATION_DELAY)
 
     let savedPasteboardItems = snapshotPasteboard()
     nsPasteboardClient.clearContents()
     _ = nsPasteboardClient.setString(path, .string)
-    try? await continuousClock.sleep(for: .navigationPasteboardDelay)
+    try? await continuousClock.sleep(for: .NAVIGATION_PASTEBOARD_DELAY)
 
     postKeyCombo(keyCode: CGKeyCode(kVK_ANSI_V), flags: [.maskCommand])
 
     let clock = continuousClock
     Task { [weak self] in
-      try? await clock.sleep(for: .navigationPasteboardRestoreDelay)
+      try? await clock.sleep(for: .NAVIGATION_PASTEBOARD_RESTORE_DELAY)
       await self?.restorePasteboard(savedPasteboardItems)
     }
 
-    logger.info("Pasted folder path into \(dialog.appName, privacy: .public) dialog: \(path, privacy: .private)")
+    CORE_SERVICE_LOGGER.info("Pasted folder path into \(dialog.appName, privacy: .public) dialog: \(path, privacy: .private)")
   }
 
   private func reactivateApp(pid: pid_t) async {
