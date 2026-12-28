@@ -2,20 +2,32 @@ import AppKit
 import ComposableArchitecture
 import Foundation
 import PermissionsKit
+import RBKit
 import RBMenuBarApp
 import SwiftUI
+
+// MARK: - AppDelegate
 
 final class AppDelegate: RBMenuBarAppDelegate<GeneralSettingsView, OnboardingView> {
 
   // MARK: Internal
 
   override func makeRBMenuBarAppConfig() -> RBMenuBarAppConfig<GeneralSettingsView, OnboardingView> {
+    let toggleMenuItem = NSMenuItem(
+      title: "Toggle \(String.appName)",
+      action: #selector(toggleDialogsPlus(_:)),
+      keyEquivalent: "",
+    )
+    toggleMenuItem.target = self
+    toggleMenuItem.image = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
+
     let websiteURL = URL(string: "https://github.com/roeybiran/DialogsPlus")!
     return RBMenuBarAppConfig(
       statusItemImage: .named("StatusItem"),
       permissions: [
         .accessibility(reason: "Detect and navigate Open and Save dialogs in other apps.")
       ],
+      menuItems: [toggleMenuItem],
       websiteURL: websiteURL,
       helpURL: websiteURL,
       acknowledgements: [
@@ -40,6 +52,8 @@ final class AppDelegate: RBMenuBarAppDelegate<GeneralSettingsView, OnboardingVie
     observationToken = observe { [weak self] in
       guard let self else { return }
       _ = store.palette?.preferredPaletteHeight
+      statusItem.button?.appearsDisabled = !store.canTogglePalette
+      statusItem.button?.toolTip = store.statusItemTooltip
       paletteController?.sync(
         dialogFrame: store.floatingButtonDialogFrame,
         paletteStore: store.scope(state: \.palette, action: \.palette),
@@ -51,11 +65,22 @@ final class AppDelegate: RBMenuBarAppDelegate<GeneralSettingsView, OnboardingVie
   }
 
   @objc
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows _: Bool) -> Bool {
+    orderFrontSettingsWindow(sender)
+    return false
+  }
+
+  @objc
   func applicationWillTerminate(_: Notification) {
     observationToken?.cancel()
     observationToken = nil
     paletteController?.hideAll()
     store.send(.didTerminate)
+  }
+
+  @objc
+  func toggleDialogsPlus(_: Any?) {
+    store.send(.togglePaletteMenuItemClicked)
   }
 
   // MARK: Private
@@ -66,4 +91,15 @@ final class AppDelegate: RBMenuBarAppDelegate<GeneralSettingsView, OnboardingVie
 
   private var paletteController: MorphingPaletteController?
   private var observationToken: ObserveToken?
+}
+
+// MARK: NSMenuItemValidation
+
+extension AppDelegate: NSMenuItemValidation {
+  func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+    if menuItem.action == #selector(toggleDialogsPlus(_:)) {
+      return store.canTogglePalette
+    }
+    return true
+  }
 }

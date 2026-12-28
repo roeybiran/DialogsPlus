@@ -83,6 +83,40 @@ struct AppFeatureTests {
   }
 
   @Test
+  func `selecting an item with autoConfirmDialog enabled confirms dialog`() async {
+    let dialog = ActiveDialog(pid: 99, appName: "Preview", kind: .save, frame: nil)
+    let folder = FolderSearchResult(path: "/Users/roey/Developer", name: "Developer")
+    let commands = LockIsolated<[CoreCommand]>([])
+
+    var initialState = AppFeature.State(activeDialog: dialog)
+    initialState.$autoConfirmDialog.withLock { $0 = true }
+    initialState.palette = FolderPaletteFeature.State(
+      dialog: dialog,
+      results: [folder],
+    )
+
+    let store = TestStore(initialState: initialState) {
+      AppFeature()
+    } withDependencies: {
+      $0.coreServiceClient.performCommand = { command in
+        commands.withValue { $0.append(command) }
+      }
+      $0.hotKeyManagerClient.setIsEnabled = { _, _ in }
+      $0.inputSourceServiceClient.restorePreviousSource = { }
+    }
+
+    await store.send(.palette(.returnKeyPressed))
+    await store.receive(\.palette.delegate.selectedFolder) {
+      $0.palette = nil
+      $0.shouldAnimatePaletteDismissal = false
+    }
+
+    #expect(commands.value == [
+      .navigate(dialog: dialog, path: "/Users/roey/Developer", confirm: true)
+    ])
+  }
+
+  @Test
   func `folder palette debounces search command and applies snapshot results`() async {
     let dialog = ActiveDialog(pid: 7, appName: "TextEdit", kind: .open, frame: nil)
     let clock = TestClock()
@@ -248,7 +282,7 @@ struct AppFeatureTests {
       $0.activeDialog = movedTwice
     }
 
-    await clock.advance(by: AppFeature.buttonPositionCoalesceInterval)
+    await clock.advance(by: AppFeature.BUTTON_POSITION_COALESCE_INTERVAL)
     await store.receive(\.floatingButtonPositionCoalesced) {
       $0.floatingButtonDialogFrame = finalFrame
     }
@@ -261,7 +295,7 @@ struct AppFeatureTests {
       $0.palette = nil
     }
 
-    escapeHandler.value?(.key(keyCode: .escapeKeyCode))
+    escapeHandler.value?(.key(keyCode: .ESCAPE_KEY_CODE))
     await store.receive(\.escapePressedWhileDialogActive) {
       $0.floatingButtonDialogFrame = nil
     }

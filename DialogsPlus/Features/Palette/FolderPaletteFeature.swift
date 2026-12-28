@@ -177,7 +177,6 @@ struct FolderPaletteFeature {
 
     mutating func rebuildSections() {
       let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-      let isDirectPath = trimmed.hasPrefix("/") || trimmed.hasPrefix("~")
 
       var newSections = [SectionGroup]()
       var seen = Set<String>()
@@ -193,18 +192,14 @@ struct FolderPaletteFeature {
         }
       }
 
-      if isDirectPath {
+      appendUnique(Self.filterWithFuzzyKit(recentFolders, query: trimmed), to: .recents)
+      appendUnique(
+        Self.filterWithFuzzyKit(finderWindowFolders, query: trimmed),
+        to: .finderWindows,
+        isLoading: isLoadingFinderWindows,
+      )
+      if !trimmed.isEmpty {
         appendUnique(spotlightResults, to: .search, isLoading: isSearching)
-      } else {
-        appendUnique(Self.filterWithFuzzyKit(recentFolders, query: trimmed), to: .recents)
-        appendUnique(
-          Self.filterWithFuzzyKit(finderWindowFolders, query: trimmed),
-          to: .finderWindows,
-          isLoading: isLoadingFinderWindows,
-        )
-        if !trimmed.isEmpty {
-          appendUnique(spotlightResults, to: .search, isLoading: isSearching)
-        }
       }
 
       sections = newSections
@@ -341,16 +336,13 @@ struct FolderPaletteFeature {
       return cancelSearchEffect()
     }
 
-    let isDirectPath = trimmed.hasPrefix("/") || trimmed.hasPrefix("~")
-    state.isSearching = !isDirectPath
+    state.isSearching = true
     state.spotlightResults = []
     state.rebuildSections()
 
     let query = state.query
     return .run { [continuousClock, coreServiceClient] _ in
-      if !isDirectPath {
-        try await continuousClock.sleep(for: .SEARCH_DEBOUNCE_INTERVAL)
-      }
+      try await continuousClock.sleep(for: .SEARCH_DEBOUNCE_INTERVAL)
       await coreServiceClient.performCommand(command: .searchFolders(query: query))
     }
     .cancellable(id: CancelID.searchDebounce, cancelInFlight: true)

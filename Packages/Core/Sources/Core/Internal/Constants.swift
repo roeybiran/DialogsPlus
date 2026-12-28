@@ -45,6 +45,7 @@ extension Duration {
   static let AX_NOTIFICATION_COALESCE_INTERVAL = Self.milliseconds(16)
   static let AX_OBSERVER_RETRY_INTERVAL = Self.milliseconds(250)
   static let AX_OBSERVER_RETRY_TIMEOUT = Self.seconds(5)
+  static let NAVIGATION_CONFIRM_DELAY = Self.milliseconds(120)
   static let NAVIGATION_PASTEBOARD_DELAY = Self.milliseconds(10)
   static let NAVIGATION_PASTEBOARD_RESTORE_DELAY = Self.milliseconds(150)
   static let NAVIGATION_REACTIVATION_DELAY = Self.milliseconds(30)

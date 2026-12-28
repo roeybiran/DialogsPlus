@@ -31,6 +31,7 @@ nonisolated extension Double {
 }
 
 nonisolated extension String {
+  static let AUTO_CONFIRM_DIALOG_KEY = "autoConfirmDialog"
   static let FINDER_BUNDLE_ID = "com.apple.finder"
 }
 

@@ -83,9 +83,9 @@ actor CoreService<AXClient: AXClientProtocol, RunLoopClient: CFRunLoopClientProt
     case .cancelSearch:
       cancelSearch()
 
-    case .navigate(let dialog, let path):
+    case .navigate(let dialog, let path, let confirm):
       cancelSearch()
-      await navigate(dialog: dialog, to: path)
+      await navigate(dialog: dialog, to: path, confirm: confirm)
 
     case .reactivateApp(let pid):
       cancelSearch()
@@ -134,7 +134,7 @@ actor CoreService<AXClient: AXClientProtocol, RunLoopClient: CFRunLoopClientProt
   private var finderWindowsTask: Task<Void, Never>?
   private var streamTasks = [Task<Void, Never>]()
 
-  private func navigate(dialog: ActiveDialog, to path: String) async {
+  private func navigate(dialog: ActiveDialog, to path: String, confirm: Bool) async {
     guard let app = nsRunningApplicationClient.initWithPID(dialog.pid), !app.isTerminated else {
       CORE_SERVICE_LOGGER.warning("Target app pid \(dialog.pid) is no longer running")
       return
@@ -149,6 +149,11 @@ actor CoreService<AXClient: AXClientProtocol, RunLoopClient: CFRunLoopClientProt
     try? await continuousClock.sleep(for: .NAVIGATION_PASTEBOARD_DELAY)
 
     postKeyCombo(keyCode: CGKeyCode(kVK_ANSI_V), flags: [.maskCommand])
+
+    if confirm {
+      try? await continuousClock.sleep(for: .NAVIGATION_CONFIRM_DELAY)
+      postKeyCombo(keyCode: CGKeyCode(kVK_Return), flags: [])
+    }
 
     let clock = continuousClock
     Task { [weak self] in
@@ -224,8 +229,7 @@ actor CoreService<AXClient: AXClientProtocol, RunLoopClient: CFRunLoopClientProt
       return
     }
 
-    let isDirectPath = SpotlightService.isDirectPathQuery(trimmed)
-    state.isSearching = !isDirectPath
+    state.isSearching = true
     emitSnapshotIfChanged(ifSessionMatches: currentSessionID)
 
     let updates = await spotlightService.search(trimmed)

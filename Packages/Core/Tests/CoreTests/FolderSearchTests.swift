@@ -50,41 +50,6 @@ struct FolderSearchTests {
   }
 
   @Test
-  func `direct path search expands tilde and lists matching files and folders`() async throws {
-    let tempHome = FileManager.default.temporaryDirectory
-      .appendingPathComponent("DialogsPlusTests-\(UUID().uuidString)")
-    let alphaDir = tempHome.appendingPathComponent("Alpha")
-    let alpineDir = tempHome.appendingPathComponent("Alpine")
-    let alphabetFile = tempHome.appendingPathComponent("Alphabet.txt")
-    let betaDir = tempHome.appendingPathComponent("Beta")
-
-    try FileManager.default.createDirectory(at: alphaDir, withIntermediateDirectories: true)
-    try FileManager.default.createDirectory(at: alpineDir, withIntermediateDirectories: true)
-    try Data("hi".utf8).write(to: alphabetFile)
-    try FileManager.default.createDirectory(at: betaDir, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: tempHome) }
-
-    let results = await withDependencies {
-      $0.fileManagerClient.homeDirectoryForCurrentUser = { tempHome }
-      $0.fileManagerClient.contentsOfDirectory = { url, keys, options in
-        try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: keys, options: options)
-      }
-      $0.urlClient.resourceValues = { url, keys in
-        URLResourceValuesWrapper(try url.resourceValues(forKeys: keys))
-      }
-    } operation: {
-      let service = SpotlightService()
-      var received = [FolderSearchResult]()
-      for await update in await service.search("~/Alp") {
-        received = update.results
-      }
-      return received
-    }
-
-    #expect(results.map(\.name) == ["Alpha", "Alphabet.txt", "Alpine"])
-  }
-
-  @Test
   func `finder recent folders service resolves bookmarks, filters non-dirs, and deduplicates`() async {
     let bookmarkA = Data("a".utf8)
     let bookmarkB = Data("b".utf8)
@@ -204,7 +169,6 @@ struct FolderSearchTests {
   ) async -> [FolderSearchResult] {
     let center = NotificationCenter()
     return await withDependencies {
-      $0.fileManagerClient.homeDirectoryForCurrentUser = { URL(fileURLWithPath: "/Users/test") }
       $0.notificationCenter = center
       $0.nsMetadataQueryClient.disableUpdates = { _ in }
       $0.nsMetadataQueryClient.enableUpdates = { _ in }

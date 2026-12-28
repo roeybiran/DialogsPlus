@@ -11,6 +11,7 @@ struct AppFeature {
 
   @ObservableState
   struct State: Equatable {
+    @Shared(.appStorage(.AUTO_CONFIRM_DIALOG_KEY)) var autoConfirmDialog = false
     var activeDialog: ActiveDialog?
     var finderWindows = [FolderSearchResult]()
     var floatingButtonDialogFrame: CGRect?
@@ -20,6 +21,18 @@ struct AppFeature {
     var palette: FolderPaletteFeature.State?
     var recentFolders = [FolderSearchResult]()
     var shouldAnimatePaletteDismissal = true
+
+    var canTogglePalette: Bool {
+      activeDialog != nil || palette != nil
+    }
+
+    var statusItemTooltip: String {
+      if let dialog = activeDialog ?? palette?.dialog {
+        "Active (\(dialog.appName))"
+      } else {
+        "No Open or Save dialog detected"
+      }
+    }
   }
 
   enum Action {
@@ -33,6 +46,7 @@ struct AppFeature {
     case palette(FolderPaletteFeature.Action)
     case paletteResignedKey
     case permissionGranted
+    case togglePaletteMenuItemClicked
   }
 
   static let BUTTON_POSITION_COALESCE_INTERVAL = Duration.BUTTON_POSITION_COALESCE_INTERVAL
@@ -155,6 +169,7 @@ struct AppFeature {
         state.palette = nil
         state.shouldAnimatePaletteDismissal = false
         let isEnabled = state.activeDialog != nil
+        let shouldConfirm = state.autoConfirmDialog
         return .merge(
           syncDialogEscapeMonitor(state: state),
           .run { [hotKeyManagerClient] _ in
@@ -164,7 +179,7 @@ struct AppFeature {
             await inputSourceServiceClient.restorePreviousSource()
           },
           .run { [coreServiceClient] _ in
-            await coreServiceClient.performCommand(command: .navigate(dialog: dialog, path: path))
+            await coreServiceClient.performCommand(command: .navigate(dialog: dialog, path: path, confirm: shouldConfirm))
           },
         )
 
@@ -196,6 +211,9 @@ struct AppFeature {
           .cancel(id: CancelID.permissionPoll),
           startServices(state: &state),
         )
+
+      case .togglePaletteMenuItemClicked:
+        return togglePalette(state: &state)
       }
     }
     .ifLet(\.palette, action: \.palette) {

@@ -7,7 +7,8 @@ import Testing
 struct DialogsPlusTests {
   @Test
   func `app config uses custom status item image, accessibility permission, onboarding, and input source setting`() {
-    let config = AppDelegate().makeRBMenuBarAppConfig()
+    let delegate = AppDelegate()
+    let config = delegate.makeRBMenuBarAppConfig()
 
     #expect(config.statusItemImage == .named("StatusItem"))
     #expect(config.permissions.count == 1)
@@ -17,6 +18,8 @@ struct DialogsPlusTests {
     #expect(config.showsInputSourceSetting == true)
     #expect(config.showsPreferredScreenSetting == false)
     #expect(config.helpURL == config.websiteURL)
-    #expect(config.menuItems.isEmpty)
+    #expect(config.menuItems.count == 1)
+    #expect(config.menuItems.first?.action == #selector(AppDelegate.toggleDialogsPlus(_:)))
+    #expect(config.menuItems.first.map(delegate.validateMenuItem) == false)
   }
 }

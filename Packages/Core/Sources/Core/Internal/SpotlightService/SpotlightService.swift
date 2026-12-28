@@ -6,22 +6,8 @@ actor SpotlightService {
 
   // MARK: Internal
 
-  static func isDirectPathQuery(_ query: String) -> Bool {
-    let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-    return trimmed.hasPrefix("/") || trimmed.hasPrefix("~")
-  }
-
   func search(_ rawQuery: String) async -> AsyncStream<(results: [FolderSearchResult], isFinished: Bool)> {
     let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-    let home = fileManagerClient.homeDirectoryForCurrentUser().path
-
-    if Self.isDirectPathQuery(trimmed) {
-      let resolved = resolveDirectPath(query: trimmed, homeDirectory: home, limit: .SPOTLIGHT_RESULT_LIMIT)
-      return AsyncStream { continuation in
-        continuation.yield((results: resolved, isFinished: true))
-        continuation.finish()
-      }
-    }
 
     let cutoff: Date? = trimmed.isEmpty
       ? (calendar.date(byAdding: .day, value: .SPOTLIGHT_RECENT_CUTOFF_DAYS, to: now) ?? now)
@@ -81,10 +67,8 @@ actor SpotlightService {
 
   @Dependency(\.calendar) private var calendar
   @Dependency(\.date.now) private var now
-  @Dependency(\.fileManagerClient) private var fileManagerClient
   @Dependency(\.notificationCenter) private var notificationCenter
   @Dependency(\.nsMetadataQueryClient) private var nsMetadataQueryClient
-  @Dependency(\.urlClient) private var urlClient
 
   @MainActor
   private static func makePredicate(for queryText: String, cutoff: Date?) -> NSPredicate {
@@ -200,72 +184,6 @@ actor SpotlightService {
 
   private static func pathDepth(_ path: String) -> Int {
     path.split(separator: "/").count
-  }
-
-  private func resolveDirectPath(
-    query: String,
-    homeDirectory: String,
-    limit: Int,
-  ) -> [FolderSearchResult] {
-    let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard Self.isDirectPathQuery(trimmed) else { return [] }
-
-    let expanded = expandTilde(trimmed, homeDirectory: homeDirectory)
-    var results = [FolderSearchResult]()
-    var seen = Set<String>()
-
-    let expandedExists =
-      (try? urlClient.resourceValues(url: URL(fileURLWithPath: expanded), keys: [.isDirectoryKey])) != nil
-    if expandedExists {
-      let standardized = (expanded as NSString).standardizingPath
-      let name = standardized == "/" ? "/" : (standardized as NSString).lastPathComponent
-      results.append(FolderSearchResult(path: standardized, name: name))
-      seen.insert(standardized)
-    }
-
-    let searchDir: String
-    let namePrefix: String
-    if expanded.hasSuffix("/") {
-      searchDir = expanded
-      namePrefix = ""
-    } else {
-      searchDir = (expanded as NSString).deletingLastPathComponent
-      namePrefix = (expanded as NSString).lastPathComponent.lowercased()
-    }
-
-    let dirURL = URL(fileURLWithPath: searchDir.isEmpty ? "/" : searchDir)
-    let contents =
-      (try? fileManagerClient.contentsOfDirectory(
-        url: dirURL,
-        keys: nil,
-        options: namePrefix.hasPrefix(".") ? [] : [.skipsHiddenFiles],
-      )) ?? []
-
-    let matchingEntries = contents
-      .filter { url in
-        if namePrefix.isEmpty { return true }
-        return url.lastPathComponent.lowercased().hasPrefix(namePrefix)
-      }
-      .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-
-    for url in matchingEntries {
-      guard results.count < limit else { break }
-      let standardized = (url.path as NSString).standardizingPath
-      guard seen.insert(standardized).inserted else { continue }
-      results.append(FolderSearchResult(path: standardized, name: url.lastPathComponent))
-    }
-
-    return results
-  }
-
-  private func expandTilde(_ path: String, homeDirectory: String) -> String {
-    if path == "~" {
-      return homeDirectory
-    }
-    if path.hasPrefix("~/") {
-      return homeDirectory + String(path.dropFirst())
-    }
-    return path
   }
 
 }
