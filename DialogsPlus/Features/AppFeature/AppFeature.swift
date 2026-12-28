@@ -1,3 +1,4 @@
+import AppKit
 import ComposableArchitecture
 import Core
 import Foundation
@@ -18,12 +19,14 @@ struct AppFeature {
     var isLoadingFinderWindows = false
     var palette: FolderPaletteFeature.State?
     var recentFolders = [FolderSearchResult]()
+    var shouldAnimatePaletteDismissal = true
   }
 
   enum Action {
     case coreSnapshotReceived(CoreSnapshot)
     case didFinishLaunching
     case didTerminate
+    case escapePressedWhileDialogActive
     case floatingButtonPositionCoalesced(CGRect?)
     case floatingButtonTapped
     case hotkeyTriggered
@@ -54,10 +57,11 @@ struct AppFeature {
             previousDialog: previousDialog,
             newDialog: snapshot.activeDialog,
           ),
+          syncDialogEscapeMonitor(state: state),
         )
 
       case .didFinishLaunching:
-        state.isAccessibilityGranted = axClient.isProcessTrusted()
+        state.isAccessibilityGranted = axClient.isProcessTrusted(usePrompt: false)
         let hotKeySetupEffect = Effect<Action>.run { [hotKeyManagerClient] _ in
           await hotKeyManagerClient.registerDefaults(defaults: [
             .TOGGLE_PALETTE: .defaultTogglePalette
@@ -83,7 +87,7 @@ struct AppFeature {
           inputSourceEffect,
           .run { [axClient, continuousClock] send in
             for await _ in continuousClock.timer(interval: .accessibilityPermissionPollInterval) {
-              if axClient.isProcessTrusted() {
+              if axClient.isProcessTrusted(usePrompt: false) {
                 await send(.permissionGranted)
                 return
               }
@@ -102,15 +106,24 @@ struct AppFeature {
           },
           .cancel(id: CancelID.buttonPositionCoalesce),
           .cancel(id: CancelID.coreSnapshot),
+          .cancel(id: CancelID.dialogEscapeKey),
           .cancel(id: CancelID.hotkey),
           .cancel(id: CancelID.inputSourceService),
           .cancel(id: CancelID.permissionPoll),
         )
 
+      case .escapePressedWhileDialogActive:
+        guard state.palette == nil, state.floatingButtonDialogFrame != nil else { return .none }
+        state.floatingButtonDialogFrame = nil
+        return .merge(
+          .cancel(id: CancelID.buttonPositionCoalesce),
+          .cancel(id: CancelID.dialogEscapeKey),
+        )
+
       case .floatingButtonPositionCoalesced(let frame):
         guard state.activeDialog != nil else { return .none }
         state.floatingButtonDialogFrame = frame
-        return .none
+        return syncDialogEscapeMonitor(state: state)
 
       case .floatingButtonTapped:
         return togglePalette(state: &state)
@@ -121,23 +134,39 @@ struct AppFeature {
       case .palette(.delegate(.dismissed(let reactivateTarget))):
         let pid = state.palette?.dialog.pid
         state.palette = nil
+        state.shouldAnimatePaletteDismissal = true
         let isEnabled = state.activeDialog != nil
-        return .run { [coreServiceClient, hotKeyManagerClient, inputSourceServiceClient] _ in
-          await hotKeyManagerClient.setIsEnabled(id: .TOGGLE_PALETTE, isEnabled: isEnabled)
-          await inputSourceServiceClient.restorePreviousSource()
-          if reactivateTarget, let pid {
-            await coreServiceClient.performCommand(command: .reactivateApp(pid: pid))
-          }
-        }
+        return .merge(
+          syncDialogEscapeMonitor(state: state),
+          .run { [hotKeyManagerClient] _ in
+            await hotKeyManagerClient.setIsEnabled(id: .TOGGLE_PALETTE, isEnabled: isEnabled)
+          },
+          .run { [inputSourceServiceClient] _ in
+            await inputSourceServiceClient.restorePreviousSource()
+          },
+          .run { [coreServiceClient] _ in
+            if reactivateTarget, let pid {
+              await coreServiceClient.performCommand(command: .reactivateApp(pid: pid))
+            }
+          },
+        )
 
       case .palette(.delegate(.selectedFolder(let dialog, let path))):
         state.palette = nil
+        state.shouldAnimatePaletteDismissal = false
         let isEnabled = state.activeDialog != nil
-        return .run { [coreServiceClient, hotKeyManagerClient, inputSourceServiceClient] _ in
-          await hotKeyManagerClient.setIsEnabled(id: .TOGGLE_PALETTE, isEnabled: isEnabled)
-          await inputSourceServiceClient.restorePreviousSource()
-          await coreServiceClient.performCommand(command: .navigate(dialog: dialog, path: path))
-        }
+        return .merge(
+          syncDialogEscapeMonitor(state: state),
+          .run { [hotKeyManagerClient] _ in
+            await hotKeyManagerClient.setIsEnabled(id: .TOGGLE_PALETTE, isEnabled: isEnabled)
+          },
+          .run { [inputSourceServiceClient] _ in
+            await inputSourceServiceClient.restorePreviousSource()
+          },
+          .run { [coreServiceClient] _ in
+            await coreServiceClient.performCommand(command: .navigate(dialog: dialog, path: path))
+          },
+        )
 
       case .palette:
         return .none
@@ -145,12 +174,20 @@ struct AppFeature {
       case .paletteResignedKey:
         guard state.palette != nil else { return .none }
         state.palette = nil
+        state.shouldAnimatePaletteDismissal = true
         let isEnabled = state.activeDialog != nil
-        return .run { [coreServiceClient, hotKeyManagerClient, inputSourceServiceClient] _ in
-          await hotKeyManagerClient.setIsEnabled(id: .TOGGLE_PALETTE, isEnabled: isEnabled)
-          await coreServiceClient.performCommand(command: .cancelSearch)
-          await inputSourceServiceClient.restorePreviousSource()
-        }
+        return .merge(
+          syncDialogEscapeMonitor(state: state),
+          .run { [hotKeyManagerClient] _ in
+            await hotKeyManagerClient.setIsEnabled(id: .TOGGLE_PALETTE, isEnabled: isEnabled)
+          },
+          .run { [coreServiceClient] _ in
+            await coreServiceClient.performCommand(command: .cancelSearch)
+          },
+          .run { [inputSourceServiceClient] _ in
+            await inputSourceServiceClient.restorePreviousSource()
+          },
+        )
 
       case .permissionGranted:
         guard !state.isAccessibilityGranted else { return .none }
@@ -171,6 +208,7 @@ struct AppFeature {
   private nonisolated enum CancelID: Hashable {
     case buttonPositionCoalesce
     case coreSnapshot
+    case dialogEscapeKey
     case hotkey
     case inputSourceService
     case permissionPoll
@@ -181,6 +219,22 @@ struct AppFeature {
   @Dependency(\.coreServiceClient) private var coreServiceClient
   @Dependency(\.hotKeyManagerClient) private var hotKeyManagerClient
   @Dependency(\.inputSourceServiceClient) private var inputSourceServiceClient
+  @Dependency(\.nsEventClient) private var nsEventClient
+
+  private func syncDialogEscapeMonitor(state: State) -> Effect<Action> {
+    guard state.activeDialog != nil, state.palette == nil, state.floatingButtonDialogFrame != nil else {
+      return .cancel(id: CancelID.dialogEscapeKey)
+    }
+    return .run { [nsEventClient] send in
+      for await event in await nsEventClient.globalEvents(mask: [.keyDown]) {
+        if case .key(let keyEvent) = event.eventType, keyEvent.keyCode == .escapeKeyCode {
+          await send(.escapePressedWhileDialogActive)
+          return
+        }
+      }
+    }
+    .cancellable(id: CancelID.dialogEscapeKey, cancelInFlight: true)
+  }
 
   private func setHotKeyEnabled(_ isEnabled: Bool) -> Effect<Action> {
     .run { [hotKeyManagerClient] _ in
@@ -191,12 +245,16 @@ struct AppFeature {
   private func togglePalette(state: inout State) -> Effect<Action> {
     if let openDialog = state.palette?.dialog {
       state.palette = nil
+      state.shouldAnimatePaletteDismissal = true
       let isEnabled = state.activeDialog != nil
-      return .run { [coreServiceClient, hotKeyManagerClient, inputSourceServiceClient] _ in
-        await hotKeyManagerClient.setIsEnabled(id: .TOGGLE_PALETTE, isEnabled: isEnabled)
-        await inputSourceServiceClient.restorePreviousSource()
-        await coreServiceClient.performCommand(command: .reactivateApp(pid: openDialog.pid))
-      }
+      return .merge(
+        syncDialogEscapeMonitor(state: state),
+        .run { [coreServiceClient, hotKeyManagerClient, inputSourceServiceClient] _ in
+          await hotKeyManagerClient.setIsEnabled(id: .TOGGLE_PALETTE, isEnabled: isEnabled)
+          await inputSourceServiceClient.restorePreviousSource()
+          await coreServiceClient.performCommand(command: .reactivateApp(pid: openDialog.pid))
+        },
+      )
     }
 
     guard let dialog = state.activeDialog else {
@@ -205,17 +263,21 @@ struct AppFeature {
     if state.floatingButtonDialogFrame == nil {
       state.floatingButtonDialogFrame = dialog.frame
     }
+    state.shouldAnimatePaletteDismissal = true
     state.palette = FolderPaletteFeature.State(
       dialog: dialog,
       recentFolders: state.recentFolders,
       finderWindows: state.finderWindows,
       isLoadingFinderWindows: state.isLoadingFinderWindows,
     )
-    return .run { [coreServiceClient, hotKeyManagerClient, inputSourceServiceClient] _ in
-      await hotKeyManagerClient.setIsEnabled(id: .TOGGLE_PALETTE, isEnabled: true)
-      await inputSourceServiceClient.activatePreferredSource()
-      await coreServiceClient.performCommand(command: .refresh)
-    }
+    return .merge(
+      .cancel(id: CancelID.dialogEscapeKey),
+      .run { [coreServiceClient, hotKeyManagerClient, inputSourceServiceClient] _ in
+        await hotKeyManagerClient.setIsEnabled(id: .TOGGLE_PALETTE, isEnabled: true)
+        await inputSourceServiceClient.activatePreferredSource()
+        await coreServiceClient.performCommand(command: .refresh)
+      },
+    )
   }
 
   private func syncFloatingButton(

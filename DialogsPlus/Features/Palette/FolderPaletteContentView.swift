@@ -39,18 +39,6 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDe
     window?.makeFirstResponder(searchField)
   }
 
-  @objc
-  func selectNextScope(_: Any?) {
-    store.send(.cycleScope(1))
-    focusSearchField()
-  }
-
-  @objc
-  func selectPreviousScope(_: Any?) {
-    store.send(.cycleScope(-1))
-    focusSearchField()
-  }
-
   func controlTextDidChange(_: Notification) {
     store.send(.queryChanged(searchField.stringValue))
   }
@@ -78,13 +66,25 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDe
     }
   }
 
-  func tableView(_: NSTableView, heightOfRow _: Int) -> CGFloat {
-    Self.rowHeight
+  func tableView(_: NSTableView, shouldSelectRow row: Int) -> Bool {
+    switch dataSource?.itemIdentifier(forRow: row) {
+    case .folder, .noResults:
+      true
+    case .loading, nil:
+      false
+    }
+  }
+
+  func tableView(_: NSTableView, heightOfRow row: Int) -> CGFloat {
+    dataSource?.itemIdentifier(forRow: row) == nil ? .paletteSectionHeaderHeight : Self.rowHeight
   }
 
   // MARK: Private
 
   private static let cellIdentifier = NSUserInterfaceItemIdentifier("FolderResultCell")
+  private static let headerIdentifier = NSUserInterfaceItemIdentifier("FolderSectionHeader")
+  private static let loadingIdentifier = NSUserInterfaceItemIdentifier("LoadingRowCell")
+  private static let noResultsIdentifier = NSUserInterfaceItemIdentifier("NoResultsCell")
 
   @Dependency(\.nsWorkspaceClient) private var nsWorkspaceClient
 
@@ -93,28 +93,22 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDe
 
   private let searchIconView = NSImageView()
   private let searchField = NSTextField()
-  private let spinner = NSProgressIndicator()
   private let closeButton = NSButton()
   private let topDivider = NSBox.separator()
-  private let bottomDivider = NSBox.separator()
-  private let recentsScopeButton = NSButton()
-  private let finderScopeButton = NSButton()
-  private let searchScopeButton = NSButton()
   private let scrollView = NSScrollView()
   private let tableView = NSTableView()
-  private let placeholderView = PalettePlaceholderView()
 
-  private var dataSource: NSTableViewDiffableDataSource<Int, FolderSearchResult>?
+  private var dataSource: NSTableViewDiffableDataSource<FolderPaletteFeature.Section, FolderPaletteFeature.Row>?
   private var observationToken: ObserveToken?
+  private var lastRenderedSections = [FolderPaletteFeature.SectionGroup]()
+  private var lastRenderedShowsNoResults = false
+  private var lastRenderedQuery = ""
 
   private func setupViews() {
     let headerContainer = makeSearchHeader()
-    let scopeContainer = makeScopeBar()
     setupTableView()
 
-    placeholderView.isHidden = true
-
-    for subview in [headerContainer, topDivider, scopeContainer, bottomDivider, scrollView, placeholderView] {
+    for subview in [headerContainer, topDivider, scrollView] {
       subview.translatesAutoresizingMaskIntoConstraints = false
       addSubview(subview)
     }
@@ -129,22 +123,10 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDe
       topDivider.leadingAnchor.constraint(equalTo: leadingAnchor),
       topDivider.trailingAnchor.constraint(equalTo: trailingAnchor),
 
-      scopeContainer.topAnchor.constraint(equalTo: topDivider.bottomAnchor),
-      scopeContainer.leadingAnchor.constraint(equalTo: leadingAnchor),
-      scopeContainer.trailingAnchor.constraint(equalTo: trailingAnchor),
-      scopeContainer.heightAnchor.constraint(equalToConstant: .paletteScopeBarHeight),
-
-      bottomDivider.topAnchor.constraint(equalTo: scopeContainer.bottomAnchor),
-      bottomDivider.leadingAnchor.constraint(equalTo: leadingAnchor),
-      bottomDivider.trailingAnchor.constraint(equalTo: trailingAnchor),
-
-      scrollView.topAnchor.constraint(equalTo: bottomDivider.bottomAnchor),
+      scrollView.topAnchor.constraint(equalTo: topDivider.bottomAnchor),
       scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
       scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
       scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
-
-      placeholderView.centerXAnchor.constraint(equalTo: scrollView.centerXAnchor),
-      placeholderView.centerYAnchor.constraint(equalTo: scrollView.centerYAnchor),
     ])
   }
 
@@ -166,11 +148,6 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDe
     searchField.delegate = self
     searchField.translatesAutoresizingMaskIntoConstraints = false
 
-    spinner.style = .spinning
-    spinner.controlSize = .mini
-    spinner.isDisplayedWhenStopped = false
-    spinner.translatesAutoresizingMaskIntoConstraints = false
-
     closeButton.image = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "Close")
     closeButton.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: .paletteSearchIconPointSize, weight: .regular)
     closeButton.contentTintColor = .secondaryLabelColor
@@ -181,7 +158,7 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDe
     closeButton.action = #selector(closeButtonClicked)
     closeButton.translatesAutoresizingMaskIntoConstraints = false
 
-    for subview in [searchIconView, searchField, spinner, closeButton] {
+    for subview in [searchIconView, searchField, closeButton] {
       container.addSubview(subview)
     }
 
@@ -193,10 +170,7 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDe
 
       searchField.leadingAnchor.constraint(equalTo: searchIconView.trailingAnchor, constant: 8),
       searchField.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-      searchField.trailingAnchor.constraint(equalTo: spinner.leadingAnchor, constant: -6),
-
-      spinner.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -6),
-      spinner.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+      searchField.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -6),
 
       closeButton.centerYAnchor.constraint(equalTo: container.centerYAnchor),
       closeButton.widthAnchor.constraint(equalToConstant: .paletteCloseButtonSize),
@@ -224,58 +198,6 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDe
     return container
   }
 
-  private func makeScopeBar() -> NSView {
-    let container = NSView()
-
-    configureScopeButton(
-      recentsScopeButton,
-      title: FolderPaletteFeature.Scope.recents.rawValue,
-      action: #selector(recentsScopeClicked),
-    )
-    configureScopeButton(
-      finderScopeButton,
-      title: FolderPaletteFeature.Scope.finder.rawValue,
-      action: #selector(finderScopeClicked),
-    )
-    configureScopeButton(
-      searchScopeButton,
-      title: FolderPaletteFeature.Scope.search.rawValue,
-      action: #selector(searchScopeClicked),
-    )
-
-    container.addSubview(recentsScopeButton)
-    container.addSubview(finderScopeButton)
-    container.addSubview(searchScopeButton)
-
-    NSLayoutConstraint.activate([
-      recentsScopeButton.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: .paletteScreenPadding),
-      recentsScopeButton.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-
-      finderScopeButton.leadingAnchor.constraint(
-        equalTo: recentsScopeButton.trailingAnchor,
-        constant: .paletteScopeButtonSpacing,
-      ),
-      finderScopeButton.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-
-      searchScopeButton.leadingAnchor.constraint(equalTo: finderScopeButton.trailingAnchor, constant: .paletteScopeButtonSpacing),
-      searchScopeButton.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-    ])
-
-    return container
-  }
-
-  private func configureScopeButton(_ button: NSButton, title: String, action: Selector) {
-    button.title = title
-    button.bezelStyle = .recessed
-    button.setButtonType(.pushOnPushOff)
-    button.showsBorderOnlyWhileMouseInside = true
-    button.controlSize = .small
-    button.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium)
-    button.target = self
-    button.action = action
-    button.translatesAutoresizingMaskIntoConstraints = false
-  }
-
   private func setupTableView() {
     let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("FolderColumn"))
     column.resizingMask = .autoresizingMask
@@ -286,24 +208,44 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDe
     tableView.intercellSpacing = NSSize(width: 0, height: Self.rowSpacing)
     tableView.rowSizeStyle = .custom
     tableView.style = .inset
+    tableView.floatsGroupRows = false
     tableView.delegate = self
     tableView.target = self
     tableView.action = #selector(tableRowClicked)
 
-    dataSource = NSTableViewDiffableDataSource<Int, FolderSearchResult>(tableView: tableView) {
-      [weak self] tableView, _, _, result in
+    dataSource = NSTableViewDiffableDataSource<FolderPaletteFeature.Section, FolderPaletteFeature.Row>(
+      tableView: tableView
+    ) { [weak self] tableView, _, _, row in
       guard let self else { return NSView() }
-      let cell =
-        (tableView.makeView(withIdentifier: Self.cellIdentifier, owner: self) as? FolderResultCellView)
-          ?? FolderResultCellView(identifier: Self.cellIdentifier)
+      switch row {
+      case .folder(let result):
+        let cell =
+          (tableView.makeView(withIdentifier: Self.cellIdentifier, owner: self) as? FolderResultCellView)
+            ?? FolderResultCellView(identifier: Self.cellIdentifier)
+        let icon = nsWorkspaceClient.icon(forFile: result.path)
+        cell.configure(
+          icon: icon,
+          name: result.name,
+          nameMatchRanges: store.state.nameMatchRanges(for: result),
+          parentPath: store.state.parentPath(for: result),
+          parentPathMatchRanges: store.state.parentPathMatchRanges(for: result),
+        )
+        return cell
 
-      let icon = nsWorkspaceClient.icon(forFile: result.path)
-      cell.configure(
-        icon: icon,
-        name: result.name,
-        parentPath: store.state.parentPath(for: result),
-      )
-      return cell
+      case .loading:
+        let cell =
+          (tableView.makeView(withIdentifier: Self.loadingIdentifier, owner: self) as? LoadingRowCellView)
+            ?? LoadingRowCellView(identifier: Self.loadingIdentifier)
+        cell.configure(title: FolderPaletteFeature.State.loadingTitle)
+        return cell
+
+      case .noResults:
+        let cell =
+          (tableView.makeView(withIdentifier: Self.noResultsIdentifier, owner: self) as? NoResultsCellView)
+            ?? NoResultsCellView(identifier: Self.noResultsIdentifier)
+        cell.configure(title: FolderPaletteFeature.State.noResultsTitle)
+        return cell
+      }
     }
 
     scrollView.documentView = tableView
@@ -311,6 +253,18 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDe
     scrollView.scrollerStyle = .overlay
     scrollView.hasVerticalScroller = true
     scrollView.autohidesScrollers = true
+  }
+
+  private func makeSectionHeaderView(
+    tableView: NSTableView,
+    row _: Int,
+    section: FolderPaletteFeature.Section,
+  ) -> NSView {
+    let header =
+      (tableView.makeView(withIdentifier: Self.headerIdentifier, owner: self) as? FolderSectionHeaderCellView)
+        ?? FolderSectionHeaderCellView(identifier: Self.headerIdentifier)
+    header.configure(title: section.rawValue)
+    return header
   }
 
   private func startObserving() {
@@ -325,45 +279,52 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDe
       searchField.stringValue = store.query
     }
 
-    if store.isSearching {
-      spinner.startAnimation(nil)
-    } else {
-      spinner.stopAnimation(nil)
-    }
+    let newSections = store.sections
+    let showsNoResults = store.showsNoResultsRow
+    let sectionsChanged = newSections != lastRenderedSections || showsNoResults != lastRenderedShowsNoResults
+    let queryChanged = store.query != lastRenderedQuery
+    lastRenderedSections = newSections
+    lastRenderedShowsNoResults = showsNoResults
+    lastRenderedQuery = store.query
 
-    recentsScopeButton.state = store.selectedScope == .recents ? .on : .off
-    finderScopeButton.state = store.selectedScope == .finder ? .on : .off
-    searchScopeButton.state = store.selectedScope == .search ? .on : .off
+    if sectionsChanged || queryChanged {
+      dataSource?.sectionHeaderViewProvider = showsNoResults
+        ? nil
+        : { [weak self] tableView, row, section in
+          guard let self else { return NSView() }
+          return makeSectionHeaderView(tableView: tableView, row: row, section: section)
+        }
 
-    let newResults = Array(store.results)
-    let resultsChanged = newResults != (dataSource?.snapshot().itemIdentifiers ?? [])
-    if resultsChanged {
-      var snapshot = NSDiffableDataSourceSnapshot<Int, FolderSearchResult>()
-      snapshot.appendSections([0])
-      snapshot.appendItems(newResults, toSection: 0)
+      var snapshot = NSDiffableDataSourceSnapshot<FolderPaletteFeature.Section, FolderPaletteFeature.Row>()
+      if showsNoResults {
+        snapshot.appendSections([.noResults])
+        snapshot.appendItems([.noResults], toSection: .noResults)
+      } else {
+        for group in newSections {
+          snapshot.appendSections([group.section])
+          snapshot.appendItems(group.rows, toSection: group.section)
+        }
+        if queryChanged {
+          let allFolderRows = newSections.flatMap(\.items).map(FolderPaletteFeature.Row.folder)
+          if !allFolderRows.isEmpty {
+            snapshot.reloadItems(allFolderRows)
+          }
+        }
+      }
       dataSource?.apply(snapshot, animatingDifferences: false)
     }
 
-    if let emptyState = store.emptyState {
-      scrollView.isHidden = true
-      placeholderView.isHidden = false
-      placeholderView.configure(
-        systemImage: emptyState.systemImage,
-        title: emptyState.title,
-        description: emptyState.description,
-      )
-    } else {
-      scrollView.isHidden = false
-      placeholderView.isHidden = true
-    }
-
-    if let selectedRow = store.selectedRow {
-      let selectionChanged = tableView.selectedRow != selectedRow
+    if
+      let selectedRow = store.selectedRow,
+      let tableRow = dataSource?.row(forItemIdentifier: selectedRow),
+      tableRow >= 0
+    {
+      let selectionChanged = tableView.selectedRow != tableRow
       if selectionChanged {
-        tableView.selectRowIndexes(IndexSet(integer: selectedRow), byExtendingSelection: false)
+        tableView.selectRowIndexes(IndexSet(integer: tableRow), byExtendingSelection: false)
       }
-      if selectionChanged || resultsChanged {
-        tableView.scrollRowToVisible(selectedRow)
+      if selectionChanged || sectionsChanged {
+        tableView.scrollRowToVisible(tableRow)
       }
     }
   }
@@ -374,24 +335,15 @@ final class FolderPaletteContentView: NSView, NSTextFieldDelegate, NSTableViewDe
   }
 
   @objc
-  private func recentsScopeClicked() {
-    store.send(.scopeSelected(.recents))
-  }
-
-  @objc
-  private func finderScopeClicked() {
-    store.send(.scopeSelected(.finder))
-  }
-
-  @objc
-  private func searchScopeClicked() {
-    store.send(.scopeSelected(.search))
-    focusSearchField()
-  }
-
-  @objc
   private func tableRowClicked() {
-    guard let result = dataSource?.itemIdentifier(forRow: tableView.clickedRow) else { return }
-    store.send(.resultRowTapped(result))
+    guard let row = dataSource?.itemIdentifier(forRow: tableView.clickedRow) else { return }
+    switch row {
+    case .folder(let result):
+      store.send(.resultRowTapped(result))
+    case .loading:
+      break
+    case .noResults:
+      store.send(.noResultsRowTapped)
+    }
   }
 }

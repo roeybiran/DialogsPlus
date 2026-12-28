@@ -10,19 +10,39 @@ struct FolderPaletteFeature {
 
   // MARK: Internal
 
-  enum Scope: String, CaseIterable, Equatable, Sendable {
+  enum Section: String, CaseIterable, Hashable, Sendable {
     case recents = "Recents"
-    case finder = "Finder Windows"
-    case search = "Search"
+    case finderWindows = "Finder Windows"
+    case search = "Spotlight"
+    case noResults = ""
+  }
+
+  enum Row: Hashable, Sendable {
+    case folder(FolderSearchResult)
+    case loading(Section)
+    case noResults
+  }
+
+  struct SectionGroup: Equatable, Sendable {
+    let section: Section
+    let items: [FolderSearchResult]
+    var isLoading = false
+
+    var rows: [Row] {
+      if items.isEmpty, isLoading {
+        return [.loading(section)]
+      }
+      return items.map(Row.folder)
+    }
   }
 
   @ObservableState
   struct State: Equatable {
-    struct EmptyState: Equatable, Sendable {
-      let systemImage: String
-      let title: String
-      let description: String?
-    }
+
+    // MARK: Internal
+
+    static let loadingTitle = "Loading…"
+    static let noResultsTitle = "No results in any category. Select to clear query."
 
     let dialog: ActiveDialog
     var finderWindowFolders = [FolderSearchResult]()
@@ -31,96 +51,97 @@ struct FolderPaletteFeature {
     var isSearching = false
     var query = ""
     var recentFolders = [FolderSearchResult]()
+    var spotlightResults = [FolderSearchResult]()
+    var sections = [SectionGroup]()
     var results: IdentifiedArrayOf<FolderSearchResult> = []
     var selectedIndex = 0
-    var selectedScope = Scope.recents
 
     var isSearchActive: Bool {
       !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    var selectedRow: Int? {
-      results.indices.contains(selectedIndex) ? selectedIndex : nil
+    var isBusy: Bool {
+      isSearching || isLoadingFinderWindows
+    }
+
+    var showsNoResultsRow: Bool {
+      results.isEmpty && !isBusy
+    }
+
+    var selectedRow: Row? {
+      if showsNoResultsRow {
+        return .noResults
+      }
+      if let selectedResult {
+        return .folder(selectedResult)
+      }
+      return nil
     }
 
     var selectedResult: FolderSearchResult? {
-      if let selectedRow {
-        return results[selectedRow]
-      }
-      return results.first
+      guard results.indices.contains(selectedIndex) else { return results.first }
+      return results[selectedIndex]
     }
 
-    var emptyState: EmptyState? {
-      guard results.isEmpty else { return nil }
-      if isSearching {
-        return selectedScope == .finder
-          ? EmptyState(systemImage: "finder", title: "Loading Finder Windows…", description: nil)
-          : EmptyState(systemImage: "magnifyingglass", title: "Searching…", description: nil)
+    var preferredPaletteHeight: CGFloat {
+      let headerAndDivider = CGFloat.paletteHeaderHeight + .paletteDividerHeight
+      let listHeight: CGFloat
+      if showsNoResultsRow {
+        listHeight = .paletteRowHeight + .paletteInsetTableVerticalPadding
+      } else {
+        let rowCount = sections.reduce(0) { $0 + $1.rows.count }
+        let sectionSpacing = CGFloat(max(0, sections.count - 1)) * .paletteSectionGroupSpacing
+        listHeight =
+          CGFloat(sections.count) * (.paletteSectionHeaderHeight + .paletteRowSpacing)
+            + CGFloat(rowCount) * (.paletteRowHeight + .paletteRowSpacing)
+            + sectionSpacing
+            + .paletteInsetTableVerticalPadding
       }
-      switch selectedScope {
-      case .recents:
-        return EmptyState(
-          systemImage: "clock",
-          title: "No Recent Folders",
-          description: "Folders you visit in Finder will appear here.",
-        )
-
-      case .finder:
-        return EmptyState(
-          systemImage: "finder",
-          title: "No Open Finder Windows",
-          description: "Open a Finder window to jump to its folder.",
-        )
-
-      case .search:
-        return isSearchActive
-          ? EmptyState(
-            systemImage: "magnifyingglass",
-            title: "No Results",
-            description: "Try a different folder name or path.",
-          )
-          : EmptyState(
-            systemImage: "magnifyingglass",
-            title: "Search Folders",
-            description: "Type a folder name or path like ~/Developer.",
-          )
-      }
+      return min(CGSize.palettePreferredSize.height, max(.paletteMinHeight, headerAndDivider + listHeight))
     }
 
-    static func matchingRecentFolders(
-      for trimmedQuery: String,
-      in recentFolders: [FolderSearchResult],
-    ) -> [FolderSearchResult] {
-      guard !trimmedQuery.isEmpty else {
-        return recentFolders
-      }
-      return recentFolders.filter {
-        $0.name.localizedCaseInsensitiveContains(trimmedQuery)
-      }
-    }
-
-    static func mergeWithRecentFolders(
-      spotlightResults: [FolderSearchResult],
+    static func filterWithFuzzyKit(
+      _ folders: [FolderSearchResult],
       query: String,
-      recentFolders: [FolderSearchResult],
     ) -> [FolderSearchResult] {
       let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-      if trimmed.hasPrefix("/") || trimmed.hasPrefix("~") {
-        return spotlightResults
+      guard !trimmed.isEmpty else {
+        return folders
       }
 
-      let leadingRecents = matchingRecentFolders(for: trimmed, in: recentFolders)
-      var seen = Set(leadingRecents.map { ($0.path as NSString).standardizingPath })
-      var merged = leadingRecents
-
-      for result in spotlightResults {
-        let key = (result.path as NSString).standardizingPath
-        if seen.insert(key).inserted {
-          merged.append(result)
+      return folders
+        .enumerated()
+        .compactMap { index, folder -> (index: Int, rank: Double, folder: FolderSearchResult)? in
+          let nameRank = folder.name.rank(for: trimmed).rank
+          let pathRank = folder.path.rank(for: trimmed).rank * .fuzzyPathRankWeight
+          let bestRank = max(nameRank, pathRank)
+          guard bestRank > 0 else { return nil }
+          return (index: index, rank: bestRank, folder: folder)
         }
-      }
+        .sorted { lhs, rhs in
+          if lhs.rank != rhs.rank {
+            return lhs.rank > rhs.rank
+          }
+          return lhs.index < rhs.index
+        }
+        .map(\.folder)
+    }
 
-      return merged
+    func nameMatchRanges(for result: FolderSearchResult) -> [NSRange] {
+      let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmed.isEmpty else { return [] }
+      let score = result.name.rank(for: trimmed)
+      guard score.rank > 0 else { return [] }
+      return Self.nsRanges(from: score.ranges, in: result.name)
+    }
+
+    func parentPathMatchRanges(for result: FolderSearchResult) -> [NSRange] {
+      let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmed.isEmpty, result.name.rank(for: trimmed).rank == 0 else { return [] }
+      let parent = parentPath(for: result)
+      let score = parent.rank(for: trimmed)
+      guard score.rank > 0 else { return [] }
+      return Self.nsRanges(from: score.ranges, in: parent)
     }
 
     func parentPath(for result: FolderSearchResult) -> String {
@@ -139,43 +160,78 @@ struct FolderPaletteFeature {
     mutating func applySnapshot(_ snapshot: CoreSnapshot) {
       recentFolders = snapshot.recentFolders
       finderWindowFolders = snapshot.finderWindows
+      spotlightResults = snapshot.searchResults
+      isSearching = snapshot.isSearching
       isLoadingFinderWindows = snapshot.isLoadingFinderWindows
-      switch selectedScope {
-      case .recents:
-        results = IdentifiedArray(uniqueElements: snapshot.recentFolders)
-        isSearching = false
+      rebuildSections()
+    }
 
-      case .finder:
-        results = IdentifiedArray(uniqueElements: snapshot.finderWindows)
-        isSearching = snapshot.isLoadingFinderWindows
+    mutating func rebuildSections() {
+      let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+      let isDirectPath = trimmed.hasPrefix("/") || trimmed.hasPrefix("~")
 
-      case .search:
-        let merged = Self.mergeWithRecentFolders(
-          spotlightResults: snapshot.searchResults,
-          query: query,
-          recentFolders: snapshot.recentFolders,
-        )
-        results = IdentifiedArray(uniqueElements: merged)
-        isSearching = snapshot.isSearching
+      var newSections = [SectionGroup]()
+      var seen = Set<String>()
+
+      func appendUnique(
+        _ candidates: [FolderSearchResult],
+        to section: Section,
+        isLoading: Bool = false,
+      ) {
+        let unique = candidates.filter { seen.insert(($0.path as NSString).standardizingPath).inserted }
+        if !unique.isEmpty || isLoading {
+          newSections.append(SectionGroup(section: section, items: unique, isLoading: isLoading))
+        }
       }
+
+      if isDirectPath {
+        appendUnique(spotlightResults, to: .search, isLoading: isSearching)
+      } else {
+        appendUnique(Self.filterWithFuzzyKit(recentFolders, query: trimmed), to: .recents)
+        appendUnique(
+          Self.filterWithFuzzyKit(finderWindowFolders, query: trimmed),
+          to: .finderWindows,
+          isLoading: isLoadingFinderWindows,
+        )
+        if !trimmed.isEmpty {
+          appendUnique(spotlightResults, to: .search, isLoading: isSearching)
+        }
+      }
+
+      sections = newSections
+      results = IdentifiedArray(uniqueElements: newSections.flatMap(\.items))
       if selectedIndex >= results.count {
         selectedIndex = 0
       }
     }
 
+    // MARK: Private
+
+    private static func nsRanges(from ranges: [Range<Int>], in string: String) -> [NSRange] {
+      ranges.compactMap { range in
+        guard
+          range.lowerBound >= 0,
+          range.upperBound <= string.count,
+          let start = string.index(string.startIndex, offsetBy: range.lowerBound, limitedBy: string.endIndex),
+          let end = string.index(string.startIndex, offsetBy: range.upperBound, limitedBy: string.endIndex)
+        else {
+          return nil
+        }
+        return NSRange(start..<end, in: string)
+      }
+    }
   }
 
   enum Action {
     case clearQueryButtonTapped
-    case cycleScope(Int)
     case delegate(Delegate)
     case escapeKeyPressed
     case moveSelection(Int)
+    case noResultsRowTapped
     case onAppear
     case queryChanged(String)
     case resultRowTapped(FolderSearchResult)
     case returnKeyPressed
-    case scopeSelected(Scope)
 
     @CasePathable
     enum Delegate {
@@ -189,15 +245,8 @@ struct FolderPaletteFeature {
       switch action {
       case .clearQueryButtonTapped:
         state.query = ""
-        state.selectedScope = .recents
         state.selectedIndex = 0
-        return runSearch(query: "", state: &state)
-
-      case .cycleScope(let delta):
-        let scopes = Scope.allCases
-        guard let currentIndex = scopes.firstIndex(of: state.selectedScope) else { return .none }
-        let nextIndex = (currentIndex + delta + scopes.count) % scopes.count
-        return .send(.scopeSelected(scopes[nextIndex]))
+        return applyQuery(state: &state)
 
       case .delegate:
         return .none
@@ -216,18 +265,21 @@ struct FolderPaletteFeature {
         state.selectedIndex = min(max(state.selectedIndex + delta, 0), state.results.count - 1)
         return .none
 
+      case .noResultsRowTapped:
+        guard !state.query.isEmpty else { return .none }
+        state.query = ""
+        state.selectedIndex = 0
+        return applyQuery(state: &state)
+
       case .onAppear:
         state.homeDirectory = fileManagerClient.homeDirectoryForCurrentUser().path
-        state.selectedScope = state.isSearchActive ? .search : .recents
-        return runSearch(query: state.query, state: &state)
+        return applyQuery(state: &state)
 
       case .queryChanged(let query):
         guard state.query != query else { return .none }
         state.query = query
         state.selectedIndex = 0
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        state.selectedScope = trimmed.isEmpty ? .recents : .search
-        return runSearch(query: query, state: &state)
+        return applyQuery(state: &state)
 
       case .resultRowTapped(let result):
         return .merge(
@@ -236,37 +288,17 @@ struct FolderPaletteFeature {
         )
 
       case .returnKeyPressed:
+        if state.showsNoResultsRow {
+          guard !state.query.isEmpty else { return .none }
+          state.query = ""
+          state.selectedIndex = 0
+          return applyQuery(state: &state)
+        }
         guard let selected = state.selectedResult else { return .none }
         return .merge(
           .cancel(id: CancelID.searchDebounce),
           .send(.delegate(.selectedFolder(state.dialog, selected.path))),
         )
-
-      case .scopeSelected(let scope):
-        guard state.selectedScope != scope else { return .none }
-        state.selectedScope = scope
-        state.selectedIndex = 0
-        switch scope {
-        case .recents:
-          state.query = ""
-          state.isSearching = false
-          state.results = IdentifiedArray(uniqueElements: state.recentFolders)
-          return cancelSearchEffect()
-
-        case .finder:
-          state.query = ""
-          state.isSearching = state.isLoadingFinderWindows
-          state.results = IdentifiedArray(uniqueElements: state.finderWindowFolders)
-          return cancelSearchEffect()
-
-        case .search:
-          if state.isSearchActive {
-            return runSearch(query: state.query, state: &state)
-          }
-          state.isSearching = false
-          state.results = []
-          return cancelSearchEffect()
-        }
       }
     }
   }
@@ -290,33 +322,22 @@ struct FolderPaletteFeature {
     )
   }
 
-  private func runSearch(query: String, state: inout State) -> Effect<Action> {
-    let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+  private func applyQuery(state: inout State) -> Effect<Action> {
+    let trimmed = state.query.trimmingCharacters(in: .whitespacesAndNewlines)
 
-    if trimmed.isEmpty {
+    guard !trimmed.isEmpty else {
       state.isSearching = false
-      state.results =
-        switch state.selectedScope {
-        case .recents:
-          IdentifiedArray(uniqueElements: state.recentFolders)
-        case .finder:
-          IdentifiedArray(uniqueElements: state.finderWindowFolders)
-        case .search:
-          []
-        }
+      state.spotlightResults = []
+      state.rebuildSections()
       return cancelSearchEffect()
     }
 
     let isDirectPath = trimmed.hasPrefix("/") || trimmed.hasPrefix("~")
     state.isSearching = !isDirectPath
+    state.spotlightResults = []
+    state.rebuildSections()
 
-    if !isDirectPath {
-      let matchingRecents = State.matchingRecentFolders(for: trimmed, in: state.recentFolders)
-      if !matchingRecents.isEmpty {
-        state.results = IdentifiedArray(uniqueElements: matchingRecents)
-      }
-    }
-
+    let query = state.query
     return .run { [continuousClock, coreServiceClient] _ in
       if !isDirectPath {
         try await continuousClock.sleep(for: .searchDebounceInterval)
@@ -338,6 +359,6 @@ extension FolderPaletteFeature.State {
     self.recentFolders = recentFolders
     finderWindowFolders = finderWindows
     self.isLoadingFinderWindows = isLoadingFinderWindows
-    results = IdentifiedArray(uniqueElements: recentFolders)
+    rebuildSections()
   }
 }

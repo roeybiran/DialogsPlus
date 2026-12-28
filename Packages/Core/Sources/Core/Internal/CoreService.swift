@@ -152,8 +152,11 @@ actor CoreService<AXClient: AXClientProtocol, RunLoopClient: CFRunLoopClientProt
 
     postKeyCombo(keyCode: CGKeyCode(kVK_ANSI_V), flags: [.maskCommand])
 
-    try? await continuousClock.sleep(for: .navigationPasteboardRestoreDelay)
-    restorePasteboard(savedPasteboardItems)
+    let clock = continuousClock
+    Task { [weak self] in
+      try? await clock.sleep(for: .navigationPasteboardRestoreDelay)
+      await self?.restorePasteboard(savedPasteboardItems)
+    }
 
     logger.info("Pasted folder path into \(dialog.appName, privacy: .public) dialog: \(path, privacy: .private)")
   }

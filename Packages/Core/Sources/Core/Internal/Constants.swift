@@ -26,9 +26,9 @@ extension Duration {
   static let axNotificationCoalesceInterval = Self.milliseconds(16)
   static let axObserverRetryInterval = Self.milliseconds(250)
   static let axObserverRetryTimeout = Self.seconds(5)
-  static let navigationPasteboardDelay = Self.milliseconds(25)
+  static let navigationPasteboardDelay = Self.milliseconds(10)
   static let navigationPasteboardRestoreDelay = Self.milliseconds(150)
-  static let navigationReactivationDelay = Self.milliseconds(70)
+  static let navigationReactivationDelay = Self.milliseconds(30)
 }
 
 extension TimeInterval {

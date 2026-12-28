@@ -31,7 +31,10 @@ nonisolated enum MorphingPalettePositioner {
     let maxDialogWidth = max(.paletteMinWidth, dialogRect.width - .paletteDialogHorizontalInset)
     let maxDialogHeight = max(.paletteMinHeight, dialogRect.height - .paletteDialogVerticalInset)
     let width = min(preferredSize.width, maxDialogWidth, visibleFrame.width - .paletteScreenPadding * 2)
-    let height = min(preferredSize.height, maxDialogHeight, visibleFrame.height - .paletteScreenPadding * 2)
+    let height = max(
+      .paletteMinHeight,
+      min(preferredSize.height, maxDialogHeight, visibleFrame.height - .paletteScreenPadding * 2),
+    )
 
     let rawX = dialogRect.midX - width / 2
     let rawY = dialogRect.maxY - .paletteToolbarOffset - height

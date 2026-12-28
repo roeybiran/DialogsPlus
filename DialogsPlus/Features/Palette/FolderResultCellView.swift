@@ -11,13 +11,13 @@ final class FolderResultCellView: NSTableCellView {
     iconView.imageScaling = .scaleProportionallyDown
     iconView.translatesAutoresizingMaskIntoConstraints = false
 
-    nameLabel.font = .systemFont(ofSize: .paletteCellNameFontSize, weight: .medium)
+    nameLabel.font = Self.nameFont
     nameLabel.textColor = .labelColor
     nameLabel.lineBreakMode = .byTruncatingTail
     nameLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
     nameLabel.translatesAutoresizingMaskIntoConstraints = false
 
-    pathLabel.font = .systemFont(ofSize: .paletteCellPathFontSize)
+    pathLabel.font = Self.pathFont
     pathLabel.textColor = .secondaryLabelColor
     pathLabel.lineBreakMode = .byTruncatingHead
     pathLabel.alignment = .right
@@ -51,15 +51,81 @@ final class FolderResultCellView: NSTableCellView {
 
   // MARK: Internal
 
-  func configure(icon: NSImage, name: String, parentPath: String) {
+  func configure(
+    icon: NSImage,
+    name: String,
+    nameMatchRanges: [NSRange],
+    parentPath: String,
+    parentPathMatchRanges: [NSRange],
+  ) {
     iconView.image = icon
-    nameLabel.stringValue = name
-    pathLabel.stringValue = parentPath
+    nameLabel.attributedStringValue = Self.highlightedString(
+      name,
+      font: Self.nameFont,
+      highlightFont: Self.nameHighlightFont,
+      color: .labelColor,
+      paragraphStyle: Self.nameParagraphStyle,
+      matchRanges: nameMatchRanges,
+    )
+    pathLabel.attributedStringValue = Self.highlightedString(
+      parentPath,
+      font: Self.pathFont,
+      highlightFont: Self.pathHighlightFont,
+      color: .secondaryLabelColor,
+      paragraphStyle: Self.pathParagraphStyle,
+      matchRanges: parentPathMatchRanges,
+    )
   }
 
   // MARK: Private
 
+  private static let nameFont = NSFont.systemFont(ofSize: .paletteCellNameFontSize, weight: .regular)
+  private static let nameHighlightFont = NSFont.systemFont(ofSize: .paletteCellNameFontSize, weight: .bold)
+  private static let pathFont = NSFont.systemFont(ofSize: .paletteCellPathFontSize, weight: .regular)
+  private static let pathHighlightFont = NSFont.systemFont(ofSize: .paletteCellPathFontSize, weight: .bold)
+
+  private static let nameParagraphStyle: NSParagraphStyle = {
+    let style = NSMutableParagraphStyle()
+    style.lineBreakMode = .byTruncatingTail
+    return style
+  }()
+
+  private static let pathParagraphStyle: NSParagraphStyle = {
+    let style = NSMutableParagraphStyle()
+    style.lineBreakMode = .byTruncatingHead
+    style.alignment = .right
+    return style
+  }()
+
   private let iconView = NSImageView()
   private let nameLabel = NSTextField(labelWithString: "")
   private let pathLabel = NSTextField(labelWithString: "")
+
+  private static func highlightedString(
+    _ text: String,
+    font: NSFont,
+    highlightFont: NSFont,
+    color: NSColor,
+    paragraphStyle: NSParagraphStyle,
+    matchRanges: [NSRange],
+  ) -> NSAttributedString {
+    let attributed = NSMutableAttributedString(
+      string: text,
+      attributes: [
+        .font: font,
+        .foregroundColor: color,
+        .paragraphStyle: paragraphStyle,
+      ],
+    )
+    for range in matchRanges {
+      attributed.addAttributes(
+        [
+          .font: highlightFont,
+          .underlineStyle: NSUnderlineStyle.single.rawValue,
+        ],
+        range: range,
+      )
+    }
+    return attributed
+  }
 }

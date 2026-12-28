@@ -20,13 +20,17 @@ nonisolated extension Duration {
 
 nonisolated extension TimeInterval {
   static let buttonRepositionAnimationDuration: Self = 0.18
-  static let paletteCollapseAnimationDuration: Self = 0.13
-  static let paletteExpandAnimationDuration: Self = 0.14
+  static let paletteCollapseAnimationDuration: Self = 0.16
+  static let paletteExpandAnimationDuration: Self = 0.18
   static let panelDefaultAnimationDuration: Self = 0.15
 }
 
+nonisolated extension Double {
+  static let fuzzyPathRankWeight: Self = 0.5
+}
+
 nonisolated extension UInt16 {
-  static let tabKeyCode = Self(kVK_Tab)
+  static let escapeKeyCode = Self(kVK_Escape)
 }
 
 nonisolated extension CGSize {
@@ -53,23 +57,22 @@ nonisolated extension CGFloat {
   static let paletteCollapsedLegacyCornerRadius: Self = 7
   static let paletteDialogHorizontalInset: Self = 40
   static let paletteDialogVerticalInset: Self = 64
+  static let paletteDividerHeight: Self = 1
   static let paletteExpandedCornerRadius: Self = 12
   static let paletteHeaderHeight: Self = 42
-  static let paletteMinHeight: Self = 220
+  static let paletteInsetTableVerticalPadding: Self = 24
+  static let paletteMinHeight: Self = 84
   static let paletteMinWidth: Self = 280
-  static let palettePlaceholderDescriptionFontSize: Self = 11.5
-  static let palettePlaceholderDescriptionMaxWidth: Self = 260
-  static let palettePlaceholderIconPointSize: Self = 28
-  static let palettePlaceholderStackSpacing: Self = 6
-  static let palettePlaceholderTitleFontSize: Self = 13
   static let paletteRowHeight: Self = 26
   static let paletteRowSpacing: Self = 1
-  static let paletteScopeBarHeight: Self = 32
-  static let paletteScopeButtonSpacing: Self = 4
   static let paletteScreenPadding: Self = 12
   static let paletteSearchFieldFontSize: Self = 14
   static let paletteSearchIconPointSize: Self = 13.5
   static let paletteSearchIconSize: Self = 16
+  static let paletteSectionGroupSpacing: Self = 10
+  static let paletteSectionHeaderBottomPadding: Self = 2
+  static let paletteSectionHeaderFontSize: Self = 11
+  static let paletteSectionHeaderHeight: Self = 22
   static let paletteToolbarOffset: Self = 48
   static let triggerButtonHoverAlpha: Self = 0.08
   static let triggerButtonIconSize: Self = 20

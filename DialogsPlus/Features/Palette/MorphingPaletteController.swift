@@ -36,7 +36,7 @@ final class MorphingPaletteController: NSObject, NSWindowDelegate {
     panel.isFloatingPanel = true
     panel.isOpaque = false
     panel.backgroundColor = .clear
-    panel.hasShadow = Self.collapsedHasShadow
+    panel.hasShadow = true
     panel.hidesOnDeactivate = false
     panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
 
@@ -67,18 +67,28 @@ final class MorphingPaletteController: NSObject, NSWindowDelegate {
     backdropView.frame = rootView.bounds
     backdropView.isHidden = true
 
-    triggerButtonView.frame = rootView.bounds
-    triggerButtonView.autoresizingMask = [.width, .height]
+    triggerButtonView.translatesAutoresizingMaskIntoConstraints = false
 
     rootView.addSubview(backdropView)
     rootView.addSubview(triggerButtonView)
+
+    NSLayoutConstraint.activate([
+      triggerButtonView.topAnchor.constraint(equalTo: rootView.topAnchor),
+      triggerButtonView.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
+      triggerButtonView.widthAnchor.constraint(equalToConstant: MorphingPalettePositioner.buttonSize.width),
+      triggerButtonView.heightAnchor.constraint(equalToConstant: MorphingPalettePositioner.buttonSize.height),
+    ])
 
     panel.contentView = rootView
   }
 
   // MARK: Internal
 
-  func sync(dialogFrame: CGRect?, paletteStore: StoreOf<FolderPaletteFeature>?) {
+  func sync(
+    dialogFrame: CGRect?,
+    paletteStore: StoreOf<FolderPaletteFeature>?,
+    animateDismissal: Bool = true,
+  ) {
     let effectiveFrame = dialogFrame ?? paletteStore?.dialog.frame
 
     guard let dialogRect = effectiveFrame else {
@@ -100,13 +110,33 @@ final class MorphingPaletteController: NSObject, NSWindowDelegate {
     if let paletteStore {
       if activePaletteStore == nil {
         expand(store: paletteStore, from: targetButtonFrame, over: dialogRect, in: visibleFrame)
-      } else if dimmerPanel.isVisible, dimmerPanel.frame != dialogRect {
-        dimmerPanel.setFrame(dialogRect, display: true)
+      } else {
+        if dimmerPanel.isVisible, dimmerPanel.frame != dialogRect {
+          dimmerPanel.setFrame(dialogRect, display: true)
+        }
+        let targetFrame = MorphingPalettePositioner.expandedFrame(
+          forDialogAppKitRect: dialogRect,
+          in: visibleFrame,
+          preferredSize: CGSize(
+            width: FolderPaletteContentView.preferredSize.width,
+            height: paletteStore.preferredPaletteHeight,
+          ),
+        )
+        if !isExpanding, panel.frame != targetFrame {
+          panel.setFrame(targetFrame, display: true)
+        }
       }
     } else {
       if activePaletteStore != nil {
-        collapse(to: targetButtonFrame)
+        if animateDismissal {
+          collapse(to: targetButtonFrame)
+        } else {
+          collapseImmediately(to: targetButtonFrame)
+        }
       } else if !panel.isVisible {
+        backdropView.isHidden = true
+        triggerButtonView.isHidden = false
+        triggerButtonView.alphaValue = 1
         panel.setFrame(targetButtonFrame, display: true)
         panel.orderFrontRegardless()
       } else if panel.frame != targetButtonFrame {
@@ -119,12 +149,15 @@ final class MorphingPaletteController: NSObject, NSWindowDelegate {
     animationGeneration &+= 1
     removeOutsideClickMonitor()
     activePaletteStore = nil
+    isExpanding = false
     paletteContentView?.removeFromSuperview()
     paletteContentView = nil
     backdropView.isHidden = true
-    triggerButtonView.isHidden = false
+    backdropView.alphaValue = 1
+    backdropView.layer?.removeAnimation(forKey: "cornerRadius")
     backdropView.layer?.cornerRadius = Self.collapsedCornerRadius
-    panel.hasShadow = Self.collapsedHasShadow
+    triggerButtonView.isHidden = false
+    triggerButtonView.alphaValue = 1
     panel.allowBecomingKey = false
     if dimmerPanel.isVisible {
       dimmerPanel.orderOut(nil)
@@ -154,12 +187,6 @@ final class MorphingPaletteController: NSObject, NSWindowDelegate {
     }
 
   private static let expandedCornerRadius = CGFloat.paletteExpandedCornerRadius
-  private static let collapsedHasShadow =
-    if #available(macOS 26, *) {
-      false
-    } else {
-      true
-    }
 
   @Dependency(\.nsEventClient) private var nsEventClient
   @Dependency(\.screenClient) private var screenClient
@@ -173,6 +200,7 @@ final class MorphingPaletteController: NSObject, NSWindowDelegate {
 
   private var paletteContentView: FolderPaletteContentView?
   private var activePaletteStore: StoreOf<FolderPaletteFeature>?
+  private var isExpanding = false
   private var outsideClickTask: Task<Void, Never>?
   private var animationGeneration: UInt64 = 0
   private var lastButtonFrame = CGRect(origin: .zero, size: MorphingPalettePositioner.buttonSize)
@@ -201,20 +229,26 @@ final class MorphingPaletteController: NSObject, NSWindowDelegate {
     let targetFrame = MorphingPalettePositioner.expandedFrame(
       forDialogAppKitRect: dialogRect,
       in: visibleFrame,
+      preferredSize: CGSize(
+        width: FolderPaletteContentView.preferredSize.width,
+        height: paletteStore.preferredPaletteHeight,
+      ),
     )
 
     activePaletteStore = paletteStore
-    triggerButtonView.isHidden = true
+    isExpanding = true
     backdropView.isHidden = false
-    backdropView.layer?.cornerRadius = Self.expandedCornerRadius
-    panel.hasShadow = true
+    backdropView.alphaValue = 0
+    animateCornerRadius(
+      from: Self.collapsedCornerRadius,
+      to: Self.expandedCornerRadius,
+      duration: .paletteExpandAnimationDuration,
+    )
 
     panel.allowBecomingKey = true
     panel.makeKeyAndOrderFront(nil)
     installOutsideClickMonitor()
 
-    // Mount content at its final size anchored to the top-right inside the clipping backdrop
-    // so it fades in smoothly *during* the morph and is immediately interactive when the frame lands.
     let initialBounds = backdropView.bounds
     contentView.frame = NSRect(
       x: initialBounds.maxX - targetFrame.width,
@@ -236,15 +270,62 @@ final class MorphingPaletteController: NSObject, NSWindowDelegate {
       context.duration = .paletteExpandAnimationDuration
       context.timingFunction = MorphingPanel.easeOutTiming
       dimmerPanel.animator().alphaValue = 1
+      backdropView.animator().alphaValue = 1
+      triggerButtonView.animator().alphaValue = 0
       contentView.animator().alphaValue = 1
     }
 
     panel.animateFrame(targetFrame, duration: .paletteExpandAnimationDuration) { [weak self] in
       guard let self, animationGeneration == generation, activePaletteStore != nil else { return }
+      isExpanding = false
+      triggerButtonView.isHidden = true
+      triggerButtonView.alphaValue = 1
+      backdropView.alphaValue = 1
       contentView.frame = backdropView.bounds
       contentView.autoresizingMask = [.width, .height]
       contentView.alphaValue = 1
+
+      let latestFrame = MorphingPalettePositioner.expandedFrame(
+        forDialogAppKitRect: dialogRect,
+        in: visibleFrame,
+        preferredSize: CGSize(
+          width: FolderPaletteContentView.preferredSize.width,
+          height: paletteStore.preferredPaletteHeight,
+        ),
+      )
+      if panel.frame != latestFrame {
+        panel.setFrame(latestFrame, display: true)
+      }
     }
+  }
+
+  private func collapseImmediately(to buttonFrame: CGRect) {
+    Self.logger.info("Dismissing palette immediately")
+    animationGeneration &+= 1
+    removeOutsideClickMonitor()
+    activePaletteStore = nil
+    isExpanding = false
+    panel.allowBecomingKey = false
+    panel.resignKey()
+
+    paletteContentView?.removeFromSuperview()
+    paletteContentView = nil
+
+    if dimmerPanel.isVisible {
+      dimmerPanel.orderOut(nil)
+      dimmerPanel.alphaValue = 0
+    }
+
+    backdropView.layer?.removeAnimation(forKey: "cornerRadius")
+    backdropView.layer?.cornerRadius = Self.collapsedCornerRadius
+    backdropView.isHidden = true
+    backdropView.alphaValue = 1
+
+    triggerButtonView.isHidden = false
+    triggerButtonView.alphaValue = 1
+
+    panel.setFrame(buttonFrame, display: true)
+    panel.invalidateShadow()
   }
 
   private func collapse(to buttonFrame: CGRect) {
@@ -253,32 +334,60 @@ final class MorphingPaletteController: NSObject, NSWindowDelegate {
     let generation = animationGeneration
     removeOutsideClickMonitor()
     activePaletteStore = nil
+    isExpanding = false
     panel.allowBecomingKey = false
     panel.resignKey()
 
-    paletteContentView?.removeFromSuperview()
-    paletteContentView = nil
-    backdropView.layer?.cornerRadius = Self.collapsedCornerRadius
+    let collapsingContent = paletteContentView
+    collapsingContent?.autoresizingMask = [.minXMargin, .minYMargin]
 
-    if dimmerPanel.isVisible {
-      NSAnimationContext.runAnimationGroup { context in
-        context.duration = .paletteCollapseAnimationDuration
-        context.timingFunction = MorphingPanel.easeOutTiming
+    triggerButtonView.isHidden = false
+    triggerButtonView.alphaValue = 0
+
+    animateCornerRadius(
+      from: Self.expandedCornerRadius,
+      to: Self.collapsedCornerRadius,
+      duration: .paletteCollapseAnimationDuration,
+    )
+
+    NSAnimationContext.runAnimationGroup { context in
+      context.duration = .paletteCollapseAnimationDuration
+      context.timingFunction = MorphingPanel.easeOutTiming
+      collapsingContent?.animator().alphaValue = 0
+      backdropView.animator().alphaValue = 0
+      triggerButtonView.animator().alphaValue = 1
+      if dimmerPanel.isVisible {
         dimmerPanel.animator().alphaValue = 0
-      } completionHandler: { [weak self] in
-        MainActor.assumeIsolated {
-          guard let self, self.animationGeneration == generation, self.activePaletteStore == nil else { return }
-          self.dimmerPanel.orderOut(nil)
-        }
+      }
+    } completionHandler: { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self, self.animationGeneration == generation, self.activePaletteStore == nil else { return }
+        self.dimmerPanel.orderOut(nil)
       }
     }
 
     panel.animateFrame(buttonFrame, duration: .paletteCollapseAnimationDuration) { [weak self] in
       guard let self, animationGeneration == generation, activePaletteStore == nil else { return }
+      collapsingContent?.removeFromSuperview()
+      if paletteContentView === collapsingContent {
+        paletteContentView = nil
+      }
       backdropView.isHidden = true
+      backdropView.alphaValue = 1
       triggerButtonView.isHidden = false
-      panel.hasShadow = Self.collapsedHasShadow
+      triggerButtonView.alphaValue = 1
     }
+  }
+
+  private func animateCornerRadius(from startRadius: CGFloat, to endRadius: CGFloat, duration: TimeInterval) {
+    guard let layer = backdropView.layer else { return }
+    let animation = CABasicAnimation(keyPath: "cornerRadius")
+    animation.fromValue = startRadius
+    animation.toValue = endRadius
+    animation.duration = duration
+    animation.timingFunction = MorphingPanel.easeOutTiming
+    layer.cornerRadius = endRadius
+    layer.add(animation, forKey: "cornerRadius")
   }
 
   private func installOutsideClickMonitor() {

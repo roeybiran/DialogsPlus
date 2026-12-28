@@ -15,18 +15,6 @@ final class MorphingPanel: NSPanel {
     false
   }
 
-  override func sendEvent(_ event: NSEvent) {
-    if
-      event.type == .keyDown,
-      event.keyCode == .tabKeyCode,
-      event.modifierFlags.contains(.control),
-      generalMenu?.performKeyEquivalent(with: event) == true
-    {
-      return
-    }
-    super.sendEvent(event)
-  }
-
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     if generalMenu?.performKeyEquivalent(with: event) == true {
       return true

@@ -16,7 +16,6 @@ final class AppDelegate: RBMenuBarAppDelegate<GeneralSettingsView, OnboardingVie
       permissions: [
         .accessibility(reason: "Detect and navigate Open and Save dialogs in other apps.")
       ],
-      menuItems: makeGeneralMenuItems(),
       websiteURL: websiteURL,
       helpURL: websiteURL,
       acknowledgements: [
@@ -40,9 +39,11 @@ final class AppDelegate: RBMenuBarAppDelegate<GeneralSettingsView, OnboardingVie
 
     observationToken = observe { [weak self] in
       guard let self else { return }
+      _ = store.palette?.preferredPaletteHeight
       paletteController?.sync(
         dialogFrame: store.floatingButtonDialogFrame,
         paletteStore: store.scope(state: \.palette, action: \.palette),
+        animateDismissal: store.shouldAnimatePaletteDismissal,
       )
     }
 
@@ -65,24 +66,4 @@ final class AppDelegate: RBMenuBarAppDelegate<GeneralSettingsView, OnboardingVie
 
   private var paletteController: MorphingPaletteController?
   private var observationToken: ObserveToken?
-
-  private func makeGeneralMenuItems() -> [NSMenuItem] {
-    let nextTab = NSMenuItem(
-      title: "Next Tab",
-      action: #selector(FolderPaletteContentView.selectNextScope(_:)),
-      keyEquivalent: "\t",
-    )
-    nextTab.keyEquivalentModifierMask = [.control]
-    nextTab.allowsKeyEquivalentWhenHidden = true
-
-    let previousTab = NSMenuItem(
-      title: "Previous Tab",
-      action: #selector(FolderPaletteContentView.selectPreviousScope(_:)),
-      keyEquivalent: String(UnicodeScalar(NSBackTabCharacter)!),
-    )
-    previousTab.keyEquivalentModifierMask = [.control, .shift]
-    previousTab.allowsKeyEquivalentWhenHidden = true
-
-    return [nextTab, previousTab]
-  }
 }

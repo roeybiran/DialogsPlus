@@ -74,6 +74,7 @@ struct AppFeatureTests {
     await store.send(.palette(.returnKeyPressed))
     await store.receive(\.palette.delegate.selectedFolder) {
       $0.palette = nil
+      $0.shouldAnimatePaletteDismissal = false
     }
 
     #expect(commands.value == [
@@ -106,8 +107,10 @@ struct AppFeatureTests {
 
     await store.send(.palette(.queryChanged("dev"))) {
       $0.palette?.query = "dev"
-      $0.palette?.selectedScope = .search
       $0.palette?.isSearching = true
+      $0.palette?.sections = [
+        FolderPaletteFeature.SectionGroup(section: .search, items: [], isLoading: true)
+      ]
     }
 
     await clock.advance(by: .milliseconds(90))
@@ -117,6 +120,8 @@ struct AppFeatureTests {
       .coreSnapshotReceived(CoreSnapshot(activeDialog: dialog, searchResults: results, isSearching: false))
     ) {
       $0.floatingButtonDialogFrame = nil
+      $0.palette?.spotlightResults = results
+      $0.palette?.sections = [FolderPaletteFeature.SectionGroup(section: .search, items: results)]
       $0.palette?.results = IdentifiedArray(uniqueElements: results)
       $0.palette?.isSearching = false
     }
@@ -129,15 +134,25 @@ struct AppFeatureTests {
   }
 
   @Test
-  func `folder palette switches between recents and search scopes with query`() async {
+  func `folder palette groups finder windows, recents, and spotlight search results with fuzzy filtering`() async {
     let dialog = ActiveDialog(pid: 11, appName: "TextEdit", kind: .open, frame: nil)
     let clock = TestClock()
-    let recent = FolderSearchResult(path: "/Users/roey/Desktop", name: "Desktop")
-    let searchHit = FolderSearchResult(path: "/Users/roey/Developer", name: "Developer")
+    let finderFolder = FolderSearchResult(path: "/Users/roey/Developer/DialogsPlus", name: "DialogsPlus")
+    let desktop = FolderSearchResult(path: "/Users/roey/Desktop", name: "Desktop")
+    let developer = FolderSearchResult(path: "/Users/roey/Developer", name: "Developer")
+    let searchHit = FolderSearchResult(path: "/Users/roey/Documents/DevTools", name: "DevTools")
     let commands = LockIsolated<[CoreCommand]>([])
 
-    var initialState = AppFeature.State(activeDialog: dialog, recentFolders: [recent])
-    initialState.palette = FolderPaletteFeature.State(dialog: dialog, recentFolders: [recent], finderWindows: [])
+    var initialState = AppFeature.State(
+      activeDialog: dialog,
+      finderWindows: [finderFolder],
+      recentFolders: [desktop, developer],
+    )
+    initialState.palette = FolderPaletteFeature.State(
+      dialog: dialog,
+      recentFolders: [desktop, developer],
+      finderWindows: [finderFolder],
+    )
 
     let store = TestStore(initialState: initialState) {
       AppFeature()
@@ -157,8 +172,13 @@ struct AppFeatureTests {
 
     await store.send(.palette(.queryChanged("dev"))) {
       $0.palette?.query = "dev"
-      $0.palette?.selectedScope = .search
       $0.palette?.isSearching = true
+      $0.palette?.sections = [
+        FolderPaletteFeature.SectionGroup(section: .recents, items: [developer]),
+        FolderPaletteFeature.SectionGroup(section: .finderWindows, items: [finderFolder]),
+        FolderPaletteFeature.SectionGroup(section: .search, items: [], isLoading: true),
+      ]
+      $0.palette?.results = [developer, finderFolder]
     }
 
     await clock.advance(by: .milliseconds(90))
@@ -166,19 +186,24 @@ struct AppFeatureTests {
 
     await store.send(
       .coreSnapshotReceived(
-        CoreSnapshot(activeDialog: dialog, recentFolders: [recent], searchResults: [searchHit], isSearching: false)
+        CoreSnapshot(
+          activeDialog: dialog,
+          recentFolders: [desktop, developer],
+          finderWindows: [finderFolder],
+          searchResults: [developer, searchHit],
+          isSearching: false,
+        )
       )
     ) {
-      $0.palette?.results = [searchHit]
+      $0.palette?.spotlightResults = [developer, searchHit]
+      $0.palette?.sections = [
+        FolderPaletteFeature.SectionGroup(section: .recents, items: [developer]),
+        FolderPaletteFeature.SectionGroup(section: .finderWindows, items: [finderFolder]),
+        FolderPaletteFeature.SectionGroup(section: .search, items: [searchHit]),
+      ]
+      $0.palette?.results = [developer, finderFolder, searchHit]
       $0.palette?.isSearching = false
     }
-
-    await store.send(.palette(.queryChanged(""))) {
-      $0.palette?.query = ""
-      $0.palette?.selectedScope = .recents
-      $0.palette?.results = [recent]
-    }
-    #expect(commands.value == [.cancelSearch, .searchFolders(query: "dev"), .cancelSearch])
   }
 
   @Test
@@ -192,6 +217,8 @@ struct AppFeatureTests {
     let movedOnce = ActiveDialog(pid: 50, appName: "TextEdit", kind: .open, frame: intermediateFrame)
     let movedTwice = ActiveDialog(pid: 50, appName: "TextEdit", kind: .open, frame: finalFrame)
 
+    let escapeHandler = LockIsolated<(@MainActor @Sendable (NSEventValue) -> Void)?>(nil)
+
     let store = TestStore(initialState: AppFeature.State()) {
       AppFeature()
     } withDependencies: {
@@ -200,6 +227,11 @@ struct AppFeatureTests {
       $0.hotKeyManagerClient.setIsEnabled = { _, _ in }
       $0.inputSourceServiceClient.activatePreferredSource = { }
       $0.inputSourceServiceClient.restorePreviousSource = { }
+      $0.nsEventClient.addGlobalMonitor = { _, handler in
+        escapeHandler.setValue(handler)
+        return EventMonitorID()
+      }
+      $0.nsEventClient.removeMonitor = { _ in }
     }
 
     await store.send(.coreSnapshotReceived(CoreSnapshot(activeDialog: initialDialog))) {
@@ -228,39 +260,60 @@ struct AppFeatureTests {
     await store.send(.paletteResignedKey) {
       $0.palette = nil
     }
+
+    escapeHandler.value?(.key(keyCode: .escapeKeyCode))
+    await store.receive(\.escapePressedWhileDialogActive) {
+      $0.floatingButtonDialogFrame = nil
+    }
   }
 
   @Test
-  func `folder palette displays finder windows immediately when finder scope is selected`() async {
+  func `folder palette displays finder windows and recents grouped in one list`() {
     let dialog = ActiveDialog(pid: 12, appName: "TextEdit", kind: .open, frame: nil)
-    let finderFolders = [
-      FolderSearchResult(path: "/Users/roey/Developer/DialogsPlus", name: "DialogsPlus"),
-      FolderSearchResult(path: "/Users/roey/Downloads", name: "Downloads"),
-    ]
+    let finderFolder = FolderSearchResult(path: "/Users/roey/Developer/DialogsPlus", name: "DialogsPlus")
+    let recentFolder = FolderSearchResult(path: "/Users/roey/Downloads", name: "Downloads")
+
+    let state = FolderPaletteFeature.State(
+      dialog: dialog,
+      recentFolders: [recentFolder],
+      finderWindows: [finderFolder, recentFolder],
+    )
+
+    #expect(state.sections == [
+      FolderPaletteFeature.SectionGroup(section: .recents, items: [recentFolder]),
+      FolderPaletteFeature.SectionGroup(section: .finderWindows, items: [finderFolder]),
+    ])
+    #expect(state.results == [recentFolder, finderFolder])
+  }
+
+  @Test
+  func `selecting no results row clears search query`() async {
+    let dialog = ActiveDialog(pid: 15, appName: "TextEdit", kind: .open, frame: nil)
+    let recent = FolderSearchResult(path: "/Users/roey/Desktop", name: "Desktop")
+    let commands = LockIsolated<[CoreCommand]>([])
 
     let store = TestStore(
-      initialState: FolderPaletteFeature.State(dialog: dialog, recentFolders: [], finderWindows: finderFolders)
+      initialState: FolderPaletteFeature.State(
+        dialog: dialog,
+        isSearching: false,
+        query: "zzzzzz",
+        recentFolders: [recent],
+      )
     ) {
       FolderPaletteFeature()
     } withDependencies: {
-      $0.coreServiceClient.performCommand = { _ in }
+      $0.coreServiceClient.performCommand = { command in
+        commands.withValue { $0.append(command) }
+      }
     }
 
-    await store.send(.scopeSelected(.finder)) {
-      $0.selectedScope = .finder
-      $0.results = IdentifiedArray(uniqueElements: finderFolders)
-    }
+    #expect(store.state.showsNoResultsRow == true)
 
-    await store.send(.cycleScope(1))
-    await store.receive(\.scopeSelected) {
-      $0.selectedScope = .search
-      $0.results = []
+    await store.send(.returnKeyPressed) {
+      $0.query = ""
+      $0.sections = [FolderPaletteFeature.SectionGroup(section: .recents, items: [recent])]
+      $0.results = [recent]
     }
-
-    await store.send(.cycleScope(-1))
-    await store.receive(\.scopeSelected) {
-      $0.selectedScope = .finder
-      $0.results = IdentifiedArray(uniqueElements: finderFolders)
-    }
+    #expect(commands.value == [.cancelSearch])
   }
 }
