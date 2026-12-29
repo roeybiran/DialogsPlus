@@ -9,7 +9,7 @@ struct GeneralSettingsView: View {
   var body: some View {
     Section {
       HotKeyRecorderView(configuration: HotKeyConfiguration(id: .TOGGLE_PALETTE, title: "Keyboard shortcut"))
-      Toggle("Auto confirm dialog after selecting a path", isOn: $autoConfirmDialog)
+      Toggle("Auto confirm dialog after selecting a path, if possible", isOn: $autoConfirmDialog)
     }
   }
 
