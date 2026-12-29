@@ -36,7 +36,10 @@ actor FinderRecentFoldersService {
       do {
         for try await batch in events {
           if Task.isCancelled { break }
-          if batch.contains(where: { $0.path.hasSuffix(.FINDER_PREFERENCES_FILENAME) }) {
+          if batch.contains(where: {
+            $0.path.hasSuffix(.FINDER_PREFERENCES_FILENAME)
+              || $0.path.hasSuffix(.OPEN_AND_SAVE_PANEL_PREFERENCES_FILENAME)
+          }) {
             await self?.refresh()
           }
         }
@@ -78,41 +81,73 @@ actor FinderRecentFoldersService {
   }
 
   private func readRecentFolders() -> [FolderSearchResult] {
-    let bundleID = String.FINDER_BUNDLE_ID as CFString
-    _ = cfPreferencesClient.appSynchronize(applicationID: bundleID)
-
-    let rawBookmarks =
+    let finderBundleID = String.FINDER_BUNDLE_ID as CFString
+    _ = cfPreferencesClient.appSynchronize(applicationID: finderBundleID)
+    let rawFinderBookmarks =
       (cfPreferencesClient
-        .copyAppValue(key: String.FINDER_RECENT_FOLDERS_KEY as CFString, applicationID: bundleID) as? [[String: Any]])
+        .copyAppValue(key: String.FINDER_RECENT_FOLDERS_KEY as CFString, applicationID: finderBundleID) as? [[String: Any]])
       ?? []
 
-    var results = [FolderSearchResult]()
+    let panelBundleID = String.OPEN_AND_SAVE_PANEL_SERVICE_BUNDLE_ID as CFString
+    _ = cfPreferencesClient.appSynchronize(applicationID: panelBundleID)
+    let rawPanelBookmarks =
+      (cfPreferencesClient
+        .copyAppValue(key: String.OPEN_AND_SAVE_PANEL_RECENT_PLACES_KEY as CFString, applicationID: panelBundleID) as? [Data])
+      ?? []
+
+    var entries = [(data: Data, name: String?)]()
+    entries.reserveCapacity(rawFinderBookmarks.count + rawPanelBookmarks.count)
+    for entry in rawFinderBookmarks {
+      if let data = entry[.FINDER_BOOKMARK_KEY] as? Data {
+        let name = entry[.FINDER_BOOKMARK_NAME_KEY] as? String
+        entries.append((data: data, name: name?.isEmpty == false ? name : nil))
+      }
+    }
+    for data in rawPanelBookmarks {
+      entries.append((data: data, name: nil))
+    }
+
+    var results = [(index: Int, result: FolderSearchResult)]()
     var seen = Set<String>()
 
-    for entry in rawBookmarks {
-      guard let data = entry[.FINDER_BOOKMARK_KEY] as? Data else { continue }
+    for (index, entry) in entries.enumerated() {
       var isStale = false
       guard
         let resolvedURL = try? urlClient.resolvingBookmarkData(
-          bookmarkData: data,
+          bookmarkData: entry.data,
           options: [.withoutUI, .withoutMounting],
           relativeTo: nil,
           bookmarkDataIsStale: &isStale,
         )
       else { continue }
+
       let standardized = (resolvedURL.path as NSString).standardizingPath
-      guard isDirectory(atPath: standardized), seen.insert(standardized).inserted else { continue }
+      guard seen.insert(standardized).inserted else { continue }
+
+      let values = try? urlClient.resourceValues(
+        url: URL(fileURLWithPath: standardized),
+        keys: [.isDirectoryKey, .contentAccessDateKey],
+      )
+      guard values?.isDirectory == true else { continue }
 
       let fallbackName = standardized == "/" ? "/" : (standardized as NSString).lastPathComponent
-      let entryName = entry[.FINDER_BOOKMARK_NAME_KEY] as? String
-      let name = (entryName?.isEmpty == false ? entryName : nil) ?? fallbackName
-      results.append(FolderSearchResult(path: standardized, name: name))
+      let result = FolderSearchResult(
+        path: standardized,
+        name: entry.name ?? fallbackName,
+        lastUsedDate: values?.contentAccessDate,
+      )
+      results.append((index: index, result: result))
     }
 
     return results
-  }
-
-  private func isDirectory(atPath path: String) -> Bool {
-    (try? urlClient.resourceValues(url: URL(fileURLWithPath: path), keys: [.isDirectoryKey]).isDirectory) == true
+      .sorted { lhs, rhs in
+        let lhsDate = lhs.result.lastUsedDate ?? .distantPast
+        let rhsDate = rhs.result.lastUsedDate ?? .distantPast
+        if lhsDate != rhsDate {
+          return lhsDate > rhsDate
+        }
+        return lhs.index < rhs.index
+      }
+      .map(\.result)
   }
 }

@@ -37,6 +37,9 @@ extension String {
   static let FINDER_PREFERENCES_FILENAME = "com.apple.finder.plist"
   static let FINDER_RECENT_FOLDERS_KEY = "FXRecentFolders"
   static let LOGGER_SUBSYSTEM = "DialogsPlus"
+  static let OPEN_AND_SAVE_PANEL_PREFERENCES_FILENAME = "com.apple.appkit.xpc.openAndSavePanelService.plist"
+  static let OPEN_AND_SAVE_PANEL_RECENT_PLACES_KEY = "NSOSPRecentPlaces"
+  static let OPEN_AND_SAVE_PANEL_SERVICE_BUNDLE_ID = "com.apple.appkit.xpc.openAndSavePanelService"
   static let PREFERENCES_RELATIVE_PATH = "Library/Preferences"
   static let UNKNOWN_APP_NAME = "Unknown"
 }

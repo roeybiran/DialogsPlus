@@ -1,3 +1,4 @@
+import AppKit
 import ComposableArchitecture
 import Core
 import CoreGraphics
@@ -247,11 +248,13 @@ struct AppFeatureTests {
     let intermediateFrame = CGRect(x: 180, y: 120, width: 700, height: 420)
     let finalFrame = CGRect(x: 300, y: 160, width: 700, height: 420)
 
-    let initialDialog = ActiveDialog(pid: 50, appName: "TextEdit", kind: .open, frame: initialFrame)
-    let movedOnce = ActiveDialog(pid: 50, appName: "TextEdit", kind: .open, frame: intermediateFrame)
-    let movedTwice = ActiveDialog(pid: 50, appName: "TextEdit", kind: .open, frame: finalFrame)
+    let dialogPID = NSRunningApplication.current.processIdentifier
+    let initialDialog = ActiveDialog(pid: dialogPID, appName: "TextEdit", kind: .open, frame: initialFrame)
+    let movedOnce = ActiveDialog(pid: dialogPID, appName: "TextEdit", kind: .open, frame: intermediateFrame)
+    let movedTwice = ActiveDialog(pid: dialogPID, appName: "TextEdit", kind: .open, frame: finalFrame)
 
     let escapeHandler = LockIsolated<(@MainActor @Sendable (NSEventValue) -> Void)?>(nil)
+    let frontmostApp = LockIsolated<NSRunningApplication?>(NSRunningApplication.current)
 
     let store = TestStore(initialState: AppFeature.State()) {
       AppFeature()
@@ -266,6 +269,7 @@ struct AppFeatureTests {
         return EventMonitorID()
       }
       $0.nsEventClient.removeMonitor = { _ in }
+      $0.nsWorkspaceClient.frontmostApplication = { frontmostApp.value }
     }
 
     await store.send(.coreSnapshotReceived(CoreSnapshot(activeDialog: initialDialog))) {
@@ -295,8 +299,23 @@ struct AppFeatureTests {
       $0.palette = nil
     }
 
+    frontmostApp.setValue(nil)
+    escapeHandler.value?(.key(keyCode: .ESCAPE_KEY_CODE))
+    await Task.yield()
+
+    frontmostApp.setValue(NSRunningApplication.current)
     escapeHandler.value?(.key(keyCode: .ESCAPE_KEY_CODE))
     await store.receive(\.escapePressedWhileDialogActive) {
+      $0.floatingButtonDialogFrame = nil
+    }
+
+    await clock.advance(by: .ESCAPE_DISMISS_RECOVERY_INTERVAL)
+    await store.receive(\.escapeDismissRecoveryElapsed) {
+      $0.floatingButtonDialogFrame = finalFrame
+    }
+
+    await store.send(.coreSnapshotReceived(CoreSnapshot(activeDialog: nil))) {
+      $0.activeDialog = nil
       $0.floatingButtonDialogFrame = nil
     }
   }

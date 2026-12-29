@@ -15,6 +15,7 @@ extension HotKey {
 nonisolated extension Duration {
   static let ACCESSIBILITY_PERMISSION_POLL_INTERVAL = Self.seconds(1)
   static let BUTTON_POSITION_COALESCE_INTERVAL = Self.seconds(1.5)
+  static let ESCAPE_DISMISS_RECOVERY_INTERVAL = Self.milliseconds(250)
   static let SEARCH_DEBOUNCE_INTERVAL = Self.milliseconds(90)
 }
 

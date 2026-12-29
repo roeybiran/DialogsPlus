@@ -50,14 +50,17 @@ struct FolderSearchTests {
   }
 
   @Test
-  func `finder recent folders service resolves bookmarks, filters non-dirs, and deduplicates`() async {
-    let bookmarkA = Data("a".utf8)
-    let bookmarkB = Data("b".utf8)
-    let bookmarkFile = Data("f".utf8)
-    let bookmarkDuplicate = Data("d".utf8)
-    let validDirs: Set = [
-      "/Users/roey/Desktop",
-      "/Users/roey/Developer",
+  func `finder recent folders service merges finder and dialog recents, deduplicates, and sorts by access date`() async {
+    let bookmarkDesktop = Data("desktop".utf8)
+    let bookmarkDeveloper = Data("developer".utf8)
+    let bookmarkFile = Data("file".utf8)
+    let bookmarkDuplicate = Data("duplicate".utf8)
+    let bookmarkProjects = Data("projects".utf8)
+
+    let datesByPath: [String: Date] = [
+      "/Users/roey/Desktop": Date(timeIntervalSince1970: 100),
+      "/Users/roey/Developer": Date(timeIntervalSince1970: 200),
+      "/Users/roey/Projects": Date(timeIntervalSince1970: 300),
     ]
 
     let folders = await withDependencies {
@@ -68,10 +71,15 @@ struct FolderSearchTests {
         switch key as String {
         case "FXRecentFolders":
           [
-            ["name": "Desktop", "file-bookmark": bookmarkA],
+            ["name": "Desktop", "file-bookmark": bookmarkDesktop],
             ["name": "image.png", "file-bookmark": bookmarkFile],
-            ["name": "Developer", "file-bookmark": bookmarkB],
-            ["name": "Desktop", "file-bookmark": bookmarkDuplicate],
+            ["name": "Developer", "file-bookmark": bookmarkDeveloper],
+          ] as CFArray
+
+        case "NSOSPRecentPlaces":
+          [
+            bookmarkProjects,
+            bookmarkDuplicate,
           ] as CFArray
 
         default:
@@ -79,14 +87,18 @@ struct FolderSearchTests {
         }
       }
       $0.urlClient.resolvingBookmarkData = { data, _, _, _ in
-        if data == bookmarkA { return URL(fileURLWithPath: "/Users/roey/Desktop") }
-        if data == bookmarkB { return URL(fileURLWithPath: "/Users/roey/Developer") }
+        if data == bookmarkDesktop { return URL(fileURLWithPath: "/Users/roey/Desktop") }
+        if data == bookmarkDeveloper { return URL(fileURLWithPath: "/Users/roey/Developer") }
         if data == bookmarkFile { return URL(fileURLWithPath: "/Users/roey/Downloads/image.png") }
         if data == bookmarkDuplicate { return URL(fileURLWithPath: "/Users/roey/Desktop/") }
+        if data == bookmarkProjects { return URL(fileURLWithPath: "/Users/roey/Projects") }
         throw NSError(domain: NSCocoaErrorDomain, code: NSFileReadNoSuchFileError)
       }
       $0.urlClient.resourceValues = { url, _ in
-        URLResourceValuesWrapper(isDirectory: validDirs.contains(url.path))
+        URLResourceValuesWrapper(
+          isDirectory: datesByPath[url.path] != nil,
+          contentAccessDate: datesByPath[url.path],
+        )
       }
     } operation: {
       let service = FinderRecentFoldersService()
@@ -96,8 +108,9 @@ struct FolderSearchTests {
     }
 
     #expect(folders.map(\.path) == [
-      "/Users/roey/Desktop",
+      "/Users/roey/Projects",
       "/Users/roey/Developer",
+      "/Users/roey/Desktop",
     ])
   }
 

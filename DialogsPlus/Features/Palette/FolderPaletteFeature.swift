@@ -11,18 +11,13 @@ struct FolderPaletteFeature {
   // MARK: Internal
 
   enum Section: String, CaseIterable, Hashable, Sendable {
-    case recents = "Recent Folders"
+    case recents = "Recents"
     case finderWindows = "Windows"
     case search = "Spotlight"
     case noResults = ""
 
     var showsFinderIcon: Bool {
-      switch self {
-      case .recents, .finderWindows:
-        true
-      case .search, .noResults:
-        false
-      }
+      self == .finderWindows
     }
   }
 

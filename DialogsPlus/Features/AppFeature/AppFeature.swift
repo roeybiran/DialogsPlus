@@ -39,6 +39,7 @@ struct AppFeature {
     case coreSnapshotReceived(CoreSnapshot)
     case didFinishLaunching
     case didTerminate
+    case escapeDismissRecoveryElapsed
     case escapePressedWhileDialogActive
     case floatingButtonPositionCoalesced(CGRect?)
     case floatingButtonTapped
@@ -65,6 +66,7 @@ struct AppFeature {
         let shouldArm = state.activeDialog != nil || state.palette != nil
 
         return .merge(
+          state.activeDialog == nil ? .cancel(id: CancelID.escapeDismissRecovery) : .none,
           setHotKeyEnabled(shouldArm),
           syncFloatingButton(
             state: &state,
@@ -121,10 +123,18 @@ struct AppFeature {
           .cancel(id: CancelID.buttonPositionCoalesce),
           .cancel(id: CancelID.coreSnapshot),
           .cancel(id: CancelID.dialogEscapeKey),
+          .cancel(id: CancelID.escapeDismissRecovery),
           .cancel(id: CancelID.hotkey),
           .cancel(id: CancelID.inputSourceService),
           .cancel(id: CancelID.permissionPoll),
         )
+
+      case .escapeDismissRecoveryElapsed:
+        guard let dialog = state.activeDialog, state.palette == nil, state.floatingButtonDialogFrame == nil else {
+          return .none
+        }
+        state.floatingButtonDialogFrame = dialog.frame
+        return syncDialogEscapeMonitor(state: state)
 
       case .escapePressedWhileDialogActive:
         guard state.palette == nil, state.floatingButtonDialogFrame != nil else { return .none }
@@ -132,6 +142,11 @@ struct AppFeature {
         return .merge(
           .cancel(id: CancelID.buttonPositionCoalesce),
           .cancel(id: CancelID.dialogEscapeKey),
+          .run { [continuousClock] send in
+            try await continuousClock.sleep(for: .ESCAPE_DISMISS_RECOVERY_INTERVAL)
+            await send(.escapeDismissRecoveryElapsed)
+          }
+          .cancellable(id: CancelID.escapeDismissRecovery, cancelInFlight: true),
         )
 
       case .floatingButtonPositionCoalesced(let frame):
@@ -227,6 +242,7 @@ struct AppFeature {
     case buttonPositionCoalesce
     case coreSnapshot
     case dialogEscapeKey
+    case escapeDismissRecovery
     case hotkey
     case inputSourceService
     case permissionPoll
@@ -238,14 +254,24 @@ struct AppFeature {
   @Dependency(\.hotKeyManagerClient) private var hotKeyManagerClient
   @Dependency(\.inputSourceServiceClient) private var inputSourceServiceClient
   @Dependency(\.nsEventClient) private var nsEventClient
+  @Dependency(\.nsWorkspaceClient) private var nsWorkspaceClient
 
   private func syncDialogEscapeMonitor(state: State) -> Effect<Action> {
-    guard state.activeDialog != nil, state.palette == nil, state.floatingButtonDialogFrame != nil else {
+    guard
+      let dialog = state.activeDialog,
+      state.palette == nil,
+      state.floatingButtonDialogFrame != nil
+    else {
       return .cancel(id: CancelID.dialogEscapeKey)
     }
-    return .run { [nsEventClient] send in
+    let dialogPID = dialog.pid
+    return .run { [nsEventClient, nsWorkspaceClient] send in
       for await event in await nsEventClient.globalEvents(mask: [.keyDown]) {
-        if case .key(let keyEvent) = event.eventType, keyEvent.keyCode == .ESCAPE_KEY_CODE {
+        if
+          case .key(let keyEvent) = event.eventType,
+          keyEvent.keyCode == .ESCAPE_KEY_CODE,
+          nsWorkspaceClient.frontmostApplication()?.processIdentifier == dialogPID
+        {
           await send(.escapePressedWhileDialogActive)
           return
         }
@@ -290,6 +316,7 @@ struct AppFeature {
     )
     return .merge(
       .cancel(id: CancelID.dialogEscapeKey),
+      .cancel(id: CancelID.escapeDismissRecovery),
       .run { [coreServiceClient, hotKeyManagerClient, inputSourceServiceClient] _ in
         await hotKeyManagerClient.setIsEnabled(id: .TOGGLE_PALETTE, isEnabled: true)
         await inputSourceServiceClient.activatePreferredSource()

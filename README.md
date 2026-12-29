@@ -16,7 +16,7 @@ Starting with **macOS Monterey (macOS 12)**, Apple finally upgraded their open/s
 
 - Becomes active only when an open/save dialog is detected, summonable through a transient global hotkey (defaults to `⇧⌘G`), floating button, the menu bar, or the dock.
 - Start typing to immediately filter through the Finder’s recent folders, its windows, and Spotlight search. Selecting a file or folder will switch the dialog to that location.
-- **Keyboard-first**: `↑` / `↓` and `↵` to jump, `Esc` (or clicking outside) to dismiss.
+- **Keyboard-first**: everything’s reachable with the keyboard, right from the search field.
 
 ## ROADMAP
 
